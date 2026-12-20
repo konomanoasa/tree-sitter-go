@@ -205,3 +205,43 @@ func (b Box[T]) F[U any](k func(T) U, vs ...T) (U) {
   assert.equal(root.hasError, false);
   verify(root);
 });
+
+test("A field lookup by name returns only the first child with that field", () => {
+  const fields = new Set();
+  const path = new URL("../src/node-types.json", import.meta.url);
+  for (const info of JSON.parse(readFileSync(path, "utf8"))) {
+    for (const name of Object.keys(info.fields ?? {})) fields.add(name);
+  }
+  function verify(node) {
+    for (const name of fields) {
+      const index = node.children.findIndex(
+        (_, i) => node.fieldNameForChild(i) === name,
+      );
+      assert.equal(
+        node.childForFieldName(name)?.id ?? null,
+        index < 0 ? null : node.children[index].id,
+        `${node.type}.${name} at ${node.startIndex}`,
+      );
+    }
+    for (const child of node.children) verify(child);
+  }
+  const source = `package p
+const (A = iota; B)
+type (C[P ~int] int; D[P, Q interface{}] int; E[P *[]int] int)
+func (b *Box[T]) M(int, ...string) {}
+func N(a int, b ...int) {}
+func f() {
+  if v, ok := m[k]; a+b > c {}
+  for i := 0; i < n && ok; *p-- {}
+  for ; ; ch <- a + b {}
+  for k, v := range a + b - c {}
+  for range [...]int{1} {}
+  switch v := a.b.(type) {}
+  select { case v := <-ch: }
+  go f(x)
+  _ = chan int(nil)
+}`;
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  verify(root);
+});

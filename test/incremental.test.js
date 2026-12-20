@@ -77,6 +77,7 @@ test("Changing a suffix forces a new reading of preceding octal digits", () => {
 test("Editing a bracket list revises its owner and restores the original reading", () => {
   for (const [input, insert, before, after] of [
     ["type A[P *C] int", ",", "array_type", "type_parameters"],
+    ["type T[P] int", "[0]byte", "array_type", "type_parameters"],
     ["var x = f[T]", ",U", "index", "type_args"],
     ["var x = f[T]", ":U", "index", "slice"],
   ]) {

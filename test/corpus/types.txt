@@ -92,3 +92,52 @@ type A[P ([]T)] int
             type: (type
               (type_name
                 (identifier)))))))))
+
+==================
+An array constraint follows the first type parameter name
+==================
+package p
+type T[P[0]byte] int
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (declaration
+      (type_decl
+        (type_spec
+          (type_def
+            name: (identifier)
+            (type_parameters
+              (type_param_decl
+                names: (identifier_list
+                  (identifier))
+                constraint: (type_constraint
+                  (type_elem
+                    (type_term
+                      (type
+                        (type_lit
+                          (array_type
+                            length: (expression
+                              (unary_expr
+                                (primary_expr
+                                  (operand
+                                    (basic_lit
+                                      (int_lit
+                                        (decimal_lit
+                                          (digits))))))))
+                            element: (type
+                              (type_name
+                                (identifier)))))))))))
+            type: (type
+              (type_name
+                (identifier)))))))))
+
+==================
+An incomplete array constraint cannot become an index in an array length
+:error
+==================
+package p
+type T[P[0]] int
+---

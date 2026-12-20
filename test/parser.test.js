@@ -181,6 +181,8 @@ test("Control headers reserve braces after a type name only at the outer level",
     "if []int{} == nil {}": ["[]int{}"],
     "for f(T{}) {}": ["T{}"],
     "switch a[T{}] {}": ["T{}"],
+    "switch map[int]int.y {} {}": ["map[int]int.y {}"],
+    "for range [2]int.y {} {}": ["[2]int.y {}"],
     "if ok {}": [],
     "for range xs {}": [],
   })) {
@@ -300,10 +302,34 @@ test("Qualified element and result types belong to the first argument", () => {
   }
 });
 
+test("Parentheses end the receiver type before a dot that would qualify a type name", () => {
+  const parser = createParser();
+  for (const [statement, receiver] of Object.entries({
+    "x := chan T.M": null,
+    "x := []int.a[1]": null,
+    "x := ([]int).a[1]": "([]int)",
+    "x := map[int]int.a[:]": null,
+    "x := (map[int]int).a[:]": "(map[int]int)",
+    "x := func() p.T[i+1]": null,
+    "x := f([]*p.T[1])": null,
+    "if []p.T[A] {}": null,
+    "switch map[int]int.y {}": null,
+    "switch (map[int]int).y {}": "(map[int]int)",
+    "for range [2]int.y {}": null,
+    "for range ([2]int).y {}": "([2]int)",
+  })) {
+    const root = parser.parse(`package p; func f(){ ${statement} }`).rootNode;
+    assert.equal(root.hasError, receiver === null, statement);
+    if (receiver === null) continue;
+    const [method] = root.descendantsOfType("method_expr");
+    assert.equal(method.childForFieldName("type")?.text, receiver, statement);
+  }
+});
+
 test("Only an unambiguous receiver type owns a method expression", () => {
   const parser = createParser();
   for (const [left, expected] of [
-    ["chan T", "method_expr"],
+    ["chan p.T", "method_expr"],
     ["(chan T)", "method_expr"],
     ["struct{T}", "method_expr"],
     ["interface{M()}", "method_expr"],
@@ -439,6 +465,32 @@ test("Control headers distinguish range bindings from unrestricted lists in plai
   }
 });
 
+test("An array length cannot start with an index where type parameters can begin", () => {
+  const parser = createParser();
+  for (const [input, lengths] of Object.entries({
+    "type T[P[0]+1] int": null,
+    "type T[P/**/[i]] int": null,
+    "type T[P[X]{}] int": null,
+    "type T[(P[0])] int": ["(P[0])"],
+    "type T[1+P[0]] int": ["1+P[0]"],
+    "type T[p.P[0]] int": ["p.P[0]"],
+    "type T = [P[0]]int": ["P[0]"],
+    "type T[X any] [P[0]]int": ["P[0]"],
+    "type T [1][P[0]]int": ["1", "P[0]"],
+  })) {
+    const root = parser.parse(`package p; ${input}`).rootNode;
+    assert.equal(root.hasError, lengths === null, input);
+    if (lengths === null) continue;
+    assert.deepEqual(
+      root
+        .descendantsOfType("array_type")
+        .map((node) => node.childForFieldName("length")?.text),
+      lengths,
+      input,
+    );
+  }
+});
+
 test("A type alias cannot reinterpret an array length as type parameters", () => {
   const parser = createParser();
   for (const params of [
@@ -466,6 +518,10 @@ test("Definite constraints and commas select type parameters in definitions and 
     "P *C,",
     "P, Q *C",
     "P *C, Q any",
+    "P [0]*int",
+    "P [0](int)",
+    "P [0]byte,",
+    "P []byte | [2]byte, Q any",
     "P ([]int)",
     "P (*struct{})",
     "P (chan int)",
