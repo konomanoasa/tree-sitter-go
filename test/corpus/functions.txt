@@ -1,0 +1,133 @@
+==================
+A method owns a receiver separate from its arguments
+==================
+package p
+func (b Box) Clear() {}
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (method_decl
+      (receiver
+        (parameter_decl
+          names: (identifier_list
+            (identifier))
+          type: (type
+            (type_name
+              (identifier)))))
+      name: (identifier)
+      (signature
+        (parameters))
+      (function_body
+        (block)))))
+
+==================
+A method cannot declare multiple receiver parameters
+:error
+==================
+package p
+func (a T, b U) F() {}
+---
+
+==================
+A function literal requires a body
+:error
+==================
+package p
+var f = func()
+---
+
+==================
+A variadic input precedes a single parenthesized result
+==================
+package p
+func Fold(xs ...T) (T)
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (function_decl
+      name: (identifier)
+      (signature
+        (parameters
+          (parameter_list
+            (parameter_decl
+              names: (identifier_list
+                (identifier))
+              type: (type
+                (type_name
+                  (identifier))))))
+        (result
+          (parameters
+            (parameter_list
+              (parameter_decl
+                type: (type
+                  (type_name
+                    (identifier)))))))))))
+
+==================
+Unnamed parameters and results declare one type each
+==================
+package p
+func F(int, []string) (int, error)
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (function_decl
+      name: (identifier)
+      (signature
+        (parameters
+          (parameter_list
+            (parameter_decl
+              type: (type
+                (type_name
+                  (identifier))))
+            (parameter_decl
+              type: (type
+                (type_lit
+                  (slice_type
+                    element: (type
+                      (type_name
+                        (identifier)))))))))
+        (result
+          (parameters
+            (parameter_list
+              (parameter_decl
+                type: (type
+                  (type_name
+                    (identifier))))
+              (parameter_decl
+                type: (type
+                  (type_name
+                    (identifier)))))))))))
+
+==================
+A variadic parameter must be last
+:error
+==================
+package p
+func F(...int, int)
+---
+
+==================
+A variadic parameter cannot have two names
+:error
+==================
+package p
+func F(a, b ...int)
+---
+
+==================
+A function cannot have variadic results
+:error
+==================
+package p
+func F() (...int)
+---

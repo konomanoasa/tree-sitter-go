@@ -1,0 +1,1006 @@
+function followed($, value) {
+  return seq(value, repeat($._newline));
+}
+
+function keyword($, name) {
+  return alias($[`_kw_${name}`], name);
+}
+
+function followedKeyword($, name) {
+  return followed($, keyword($, name));
+}
+
+function assignment($, operands, op) {
+  return seq(
+    field("left", operands),
+    followed($, field("operator", op)),
+    field("right", operands),
+  );
+}
+
+function comma($) {
+  return followed($, ",");
+}
+
+function list($, item) {
+  return seq(item, repeat(seq(comma($), item)));
+}
+
+const shortOperators = {
+  "+": "_plus",
+  "-": "_minus",
+  "<": "_less",
+  "&": "_ampersand",
+};
+
+function operator($, ...symbols) {
+  const tokens = symbols.map((symbol) => {
+    const name = shortOperators[symbol];
+    return name ? alias($[name], symbol) : symbol;
+  });
+  return tokens.length === 1 ? tokens[0] : choice(...tokens);
+}
+
+const operators = [
+  ["||"],
+  ["&&"],
+  ["==", "!=", "<", "<=", ">", ">="],
+  ["+", "-", "|", "^"],
+  ["*", "/", "%", "<<", ">>", "&", "&^"],
+];
+
+function expression($, self, unary) {
+  return choice(
+    unary,
+    ...operators.map((ops, level) =>
+      prec.left(
+        level + 1,
+        seq(
+          field("left", self),
+          followed($, field("operator", operator($, ...ops))),
+          field("right", self),
+        ),
+      ),
+    ),
+  );
+}
+
+function unaryExpression($, self, primary) {
+  return choice(
+    primary,
+    seq(
+      followed(
+        $,
+        field("operator", operator($, "+", "-", "!", "^", "*", "&", "<-")),
+      ),
+      field("operand", self),
+    ),
+  );
+}
+
+function suffix($, self) {
+  return seq(
+    field("operand", self),
+    choice(
+      $.selector,
+      $.index,
+      alias($._suffix_type_args, $.type_args),
+      $.slice,
+      $.type_assertion,
+      $.arguments,
+    ),
+  );
+}
+
+function bindings($, left, names) {
+  return choice(
+    seq(field("left", left), followed($, "=")),
+    seq(field("names", names), followed($, ":=")),
+  );
+}
+
+function header($, name) {
+  return alias($[`_header_${name}`], $[name]);
+}
+
+function expressions(inHeader) {
+  const rule = (name) => (inHeader ? `_header_${name}` : name);
+  const single = inHeader ? "_header_single_expression" : "_single_expression";
+  const ref = ($, name) => (inHeader ? header($, name) : $[name]);
+  return {
+    [rule("expression")]: ($) =>
+      expression($, ref($, "expression"), ref($, "unary_expr")),
+    [rule("expression_list")]: ($) => list($, ref($, "expression")),
+    [rule("unary_expr")]: ($) =>
+      unaryExpression($, ref($, "unary_expr"), ref($, "primary_expr")),
+    [rule("primary_expr")]: ($) =>
+      choice(
+        ref($, "operand"),
+        $.conversion,
+        prec.dynamic(-1, $.method_expr),
+        suffix($, ref($, "primary_expr")),
+      ),
+    [rule("operand")]: ($) =>
+      choice(
+        $.function_lit,
+        ref($, "composite_lit"),
+        $.basic_lit,
+        $.identifier,
+        seq(followed($, "("), $.expression, ")"),
+      ),
+    [rule("composite_lit")]: ($) =>
+      seq(
+        inHeader
+          ? alias($._unnamed_literal_type, $.literal_type)
+          : $.literal_type,
+        $.literal_value,
+      ),
+    [rule("simple_stmt")]: ($) =>
+      choice(
+        ref($, "expression_stmt"),
+        ref($, "send_stmt"),
+        ref($, "inc_dec_stmt"),
+        ref($, "assignment"),
+        ref($, "short_var_decl"),
+      ),
+    [rule("expression_stmt")]: ($) => ref($, "expression"),
+    [rule("send_stmt")]: ($) =>
+      seq(
+        field("channel", ref($, "expression")),
+        followed($, "<-"),
+        field("value", ref($, "expression")),
+      ),
+    [rule("inc_dec_stmt")]: ($) =>
+      seq(ref($, "expression"), field("operator", choice("++", "--"))),
+    [single]: ($) => ref($, "expression"),
+    [rule("assignment")]: ($) =>
+      choice(
+        assignment($, ref($, "expression_list"), alias($._equals, $.assign_op)),
+        assignment($, alias($[single], $.expression_list), $.assign_op),
+      ),
+    [rule("short_var_decl")]: ($) =>
+      seq(
+        field("names", $.identifier_list),
+        followed($, ":="),
+        field("value", ref($, "expression_list")),
+      ),
+  };
+}
+
+function clauses($, kind) {
+  const name = `${kind}_clause`;
+  return seq(
+    followed($, "{"),
+    repeat($[name]),
+    optional(alias($[`_final_${name}`], $[name])),
+    "}",
+  );
+}
+
+function caseClauses(kind) {
+  const item = kind === "comm" ? "comm_case" : kind;
+  return {
+    [`${kind}_clause`]: ($) =>
+      seq(
+        $[item],
+        followed($, ":"),
+        optional(alias($._terminated_list, $.statement_list)),
+      ),
+    [`_final_${kind}_clause`]: ($) =>
+      seq($[item], followed($, ":"), alias($._final_list, $.statement_list)),
+  };
+}
+
+function caseHead($, item) {
+  return choice(
+    seq(followedKeyword($, "case"), item),
+    followedKeyword($, "default"),
+  );
+}
+
+function group($, item, opening = "(", closing = ")") {
+  return seq(
+    followed($, opening),
+    repeat(seq(item, $._semicolon)),
+    optional(item),
+    closing,
+  );
+}
+
+function declaration($, name, item) {
+  return seq(followedKeyword($, name), choice(item, group($, item)));
+}
+
+function parameters($, items) {
+  return seq(followed($, "("), optional(seq(items, optional(comma($)))), ")");
+}
+
+function digits($, part, first = part) {
+  return seq(
+    alias(first, $.digits),
+    repeat(seq($.digit_separator, alias(part, $.digits))),
+  );
+}
+
+function based($, prefix, part) {
+  return seq(
+    alias(token(prefix), $.base_prefix),
+    optional($.digit_separator),
+    digits($, part),
+  );
+}
+
+function exponent($, marker) {
+  return seq(
+    alias(marker, $.exponent_marker),
+    optional(alias(token.immediate(/[-+]/), $.exponent_sign)),
+    digits($, $._decimal_digits),
+  );
+}
+
+function typeArguments($, types) {
+  return seq(followed($, "["), types, optional(comma($)), "]");
+}
+
+function definiteType($, literal) {
+  return choice(
+    alias(literal, $.type_lit),
+    seq(followed($, "("), alias($._definite_type, $.type), ")"),
+  );
+}
+
+function typeLiteral($, channel) {
+  return choice(
+    $.array_type,
+    $.slice_type,
+    $.struct_type,
+    $.interface_type,
+    channel,
+    $.map_type,
+    $.function_type,
+  );
+}
+
+function blockComment($, opening) {
+  return seq(
+    alias(opening, "/*"),
+    optional(alias($._block_text, $.comment_text)),
+    token.immediate("*/"),
+  );
+}
+
+export default grammar({
+  name: "go",
+  conflicts: ($) => [
+    [$._definite_term, $.type_term],
+    [$._definite_lit, $.type_lit],
+    [$._named_term, $.type],
+    [$._multiple_names, $.identifier_list],
+    [$._single_name, $.operand, $.identifier_list],
+    [$._single_name, $.identifier_list],
+    [$._single_name, $.operand, $.identifier_list, $.type_name],
+    [$._header_expression_list, $._range_left],
+    [$._range_names, $.identifier_list],
+    [$._header_operand, $._range_names, $.identifier_list],
+    [$._fixed_parameters],
+    [$.type, $._unnamed_parameter],
+    [$.parameter_list, $._fixed_parameters],
+    [$.unary_expr, $._receive_unary],
+    [$.comm_clause, $._final_list],
+    [$.labeled_stmt],
+    [$.type_switch_guard, $.identifier_list],
+    [$._header_operand, $.identifier_list],
+    [$._single_name, $.type_name],
+    [$._channel_head, $._receive_head],
+    [$.element_list],
+    [$.type_list],
+    [$._suffix_type_list],
+    [$.identifier_list, $.type_name],
+    [$.type_name, $.qualified_ident],
+    [$.operand, $.qualified_ident],
+    [$.identifier_list, $.operand],
+    [$.expression_list],
+    [$.type_name, $.operand],
+  ],
+  extras: ($) => [$._space, $.line_comment, $.block_comment],
+  externals: ($) => [
+    ...Object.values(shortOperators).map((name) => $[name]),
+    $._decimal_digits,
+    $._octal_digits,
+    $._binary_digits,
+    $._hex_digits,
+    $.digit_separator,
+    $._decimal_exponent,
+    $._hex_exponent,
+    $._point,
+    $.imaginary_suffix,
+    $._number_end,
+    $._rune_content,
+    $._string_content,
+    $._raw_content,
+    $._rune_close,
+    $._string_close,
+    $._raw_close,
+    $.escape,
+    $._byte_prefix,
+    $._short_prefix,
+    $._long_prefix,
+    $._octal_prefix,
+    $._byte_escape,
+    $._short_escape,
+    $._long_escape,
+    $._octal_escape,
+    $._space,
+    $._line_open,
+    $._line_text,
+    $._octal_head,
+    $._empty_line,
+    $._inline_open,
+    $._multiline_open,
+    $._block_text,
+    $.identifier,
+    $._kw_go,
+    $._kw_defer,
+    $._kw_return,
+    $._kw_break,
+    $._kw_default,
+    $._kw_select,
+    $._kw_case,
+    $._kw_else,
+    $._kw_goto,
+    $._kw_switch,
+    $._kw_fallthrough,
+    $._kw_if,
+    $._kw_range,
+    $._kw_continue,
+    $._kw_for,
+    $._kw_package,
+    $._kw_const,
+    $._kw_type,
+    $._kw_import,
+    $._kw_var,
+    $._kw_chan,
+    $._kw_func,
+    $._kw_map,
+    $._kw_struct,
+    $._kw_interface,
+    $._recovery,
+  ],
+  rules: {
+    source_file: ($) =>
+      seq(
+        repeat($._newline),
+        $.package_clause,
+        repeat(seq($._semicolon, $.import_decl)),
+        repeat(seq($._semicolon, $.top_level_decl)),
+        optional($._semicolon),
+      ),
+    package_clause: ($) =>
+      seq(followedKeyword($, "package"), field("name", $.identifier)),
+    import_decl: ($) => declaration($, "import", $.import_spec),
+    import_spec: ($) =>
+      seq(
+        optional(field("name", choice($.identifier, followed($, ".")))),
+        field("path", $.string_lit),
+      ),
+    top_level_decl: ($) =>
+      choice($.declaration, $.function_decl, $.method_decl),
+    function_decl: ($) =>
+      seq(
+        followedKeyword($, "func"),
+        $._function_header,
+        optional($.function_body),
+      ),
+    method_decl: ($) =>
+      seq(
+        followedKeyword($, "func"),
+        $.receiver,
+        $._function_header,
+        optional($.function_body),
+      ),
+    _function_header: ($) =>
+      seq(
+        field("name", $.identifier),
+        optional($.type_parameters),
+        $.signature,
+      ),
+    receiver: ($) =>
+      seq(
+        followed($, "("),
+        alias($._receiver_parameter, $.parameter_decl),
+        optional(comma($)),
+        ")",
+      ),
+    _receiver_parameter: ($) =>
+      seq(
+        optional(field("names", alias($._single_name, $.identifier_list))),
+        field("type", $.type),
+      ),
+    _single_name: ($) => $.identifier,
+    function_lit: ($) =>
+      seq(followedKeyword($, "func"), $.signature, $.function_body),
+    function_body: ($) => $.block,
+    block: ($) => seq(followed($, "{"), optional($.statement_list), "}"),
+    statement_list: ($) =>
+      seq(
+        repeat($._terminated_statement),
+        choice($.statement, $._terminated_statement),
+      ),
+    _terminated_statement: ($) =>
+      choice(seq($.statement, $._semicolon), followed($, ";")),
+    statement: ($) =>
+      choice(
+        $.declaration,
+        $.simple_stmt,
+        $.go_stmt,
+        $.defer_stmt,
+        $.return_stmt,
+        $.if_stmt,
+        $.for_stmt,
+        $.switch_stmt,
+        $.select_stmt,
+        $.labeled_stmt,
+        $.goto_stmt,
+        $.break_stmt,
+        $.continue_stmt,
+        $.fallthrough_stmt,
+        $.block,
+      ),
+    ...expressions(false),
+    ...expressions(true),
+    _equals: () => alias("=", "="),
+    assign_op: () =>
+      choice(
+        "+=",
+        "-=",
+        "|=",
+        "^=",
+        "*=",
+        "/=",
+        "%=",
+        "<<=",
+        ">>=",
+        "&=",
+        "&^=",
+      ),
+    labeled_stmt: ($) =>
+      seq(
+        field("label", $.identifier),
+        followed($, ":"),
+        optional($.statement),
+      ),
+    break_stmt: ($) =>
+      seq(keyword($, "break"), optional(field("label", $.identifier))),
+    continue_stmt: ($) =>
+      seq(keyword($, "continue"), optional(field("label", $.identifier))),
+    goto_stmt: ($) =>
+      seq(followedKeyword($, "goto"), field("label", $.identifier)),
+    fallthrough_stmt: ($) => keyword($, "fallthrough"),
+    _init: ($) =>
+      choice(
+        seq(field("init", header($, "simple_stmt")), $._semicolon),
+        followed($, ";"),
+      ),
+    if_stmt: ($) =>
+      seq(
+        followedKeyword($, "if"),
+        optional($._init),
+        field("condition", header($, "expression")),
+        field("body", $.block),
+        optional(
+          seq(
+            followedKeyword($, "else"),
+            field("alternative", choice($.if_stmt, $.block)),
+          ),
+        ),
+      ),
+    for_stmt: ($) =>
+      seq(
+        followedKeyword($, "for"),
+        optional(
+          choice(
+            field("condition", header($, "expression")),
+            $.for_clause,
+            $.range_clause,
+          ),
+        ),
+        field("body", $.block),
+      ),
+    for_clause: ($) =>
+      seq(
+        $._init,
+        choice(
+          seq(field("condition", header($, "expression")), $._semicolon),
+          followed($, ";"),
+        ),
+        optional(field("post", alias($._post_stmt, $.simple_stmt))),
+      ),
+    _post_stmt: ($) =>
+      choice(
+        header($, "expression_stmt"),
+        header($, "send_stmt"),
+        header($, "inc_dec_stmt"),
+        header($, "assignment"),
+      ),
+    range_clause: ($) =>
+      seq(
+        optional(
+          bindings(
+            $,
+            alias($._range_left, $.expression_list),
+            alias($._range_names, $.identifier_list),
+          ),
+        ),
+        followedKeyword($, "range"),
+        field("value", header($, "expression")),
+      ),
+    _range_left: ($) =>
+      seq(
+        header($, "expression"),
+        optional(seq(comma($), header($, "expression"))),
+      ),
+    _range_names: ($) =>
+      seq($.identifier, optional(seq(comma($), $.identifier))),
+    switch_stmt: ($) => choice($.expr_switch_stmt, $.type_switch_stmt),
+    expr_switch_stmt: ($) =>
+      seq(
+        followedKeyword($, "switch"),
+        optional($._init),
+        optional(field("value", header($, "expression"))),
+        clauses($, "expr_case"),
+      ),
+    type_switch_stmt: ($) =>
+      seq(
+        followedKeyword($, "switch"),
+        optional($._init),
+        $.type_switch_guard,
+        clauses($, "type_case"),
+      ),
+    type_switch_guard: ($) =>
+      seq(
+        optional(seq(field("name", $.identifier), followed($, ":="))),
+        header($, "primary_expr"),
+        followed($, "."),
+        followed($, "("),
+        followedKeyword($, "type"),
+        ")",
+      ),
+    expr_case: ($) => caseHead($, $.expression_list),
+    type_case: ($) => caseHead($, $.type_list),
+    select_stmt: ($) => seq(followedKeyword($, "select"), clauses($, "comm")),
+    comm_case: ($) => caseHead($, choice($.send_stmt, $.recv_stmt)),
+    recv_stmt: ($) =>
+      seq(
+        optional(bindings($, $.expression_list, $.identifier_list)),
+        field("value", alias($._receive_expression, $.expression)),
+      ),
+    _receive_expression: ($) => alias($._receive_unary, $.unary_expr),
+    _receive_unary: ($) =>
+      choice(
+        seq(
+          followed($, field("operator", "<-")),
+          field("operand", $.unary_expr),
+        ),
+        alias($._receive_primary, $.primary_expr),
+      ),
+    _receive_primary: ($) => alias($._receive_operand, $.operand),
+    _receive_operand: ($) =>
+      seq(followed($, "("), alias($._receive_expression, $.expression), ")"),
+    ...caseClauses("expr_case"),
+    ...caseClauses("type_case"),
+    ...caseClauses("comm"),
+    _terminated_list: ($) => repeat1($._terminated_statement),
+    _final_list: ($) => seq(repeat($._terminated_statement), $.statement),
+    go_stmt: ($) => seq(followedKeyword($, "go"), $._call),
+    defer_stmt: ($) => seq(followedKeyword($, "defer"), $._call),
+    _call: ($) => alias($._call_expr, $.primary_expr),
+    _call_expr: ($) => seq(field("operand", $.primary_expr), $.arguments),
+    return_stmt: ($) => seq(keyword($, "return"), optional($.expression_list)),
+    declaration: ($) => choice($.const_decl, $.var_decl, $.type_decl),
+    const_decl: ($) =>
+      seq(
+        followedKeyword($, "const"),
+        choice(
+          $.const_spec,
+          seq(
+            followed($, "("),
+            optional(
+              seq(
+                $.const_spec,
+                repeat(
+                  seq(
+                    $._semicolon,
+                    choice(
+                      $.const_spec,
+                      alias($._inherited_const_spec, $.const_spec),
+                    ),
+                  ),
+                ),
+                optional($._semicolon),
+              ),
+            ),
+            ")",
+          ),
+        ),
+      ),
+    _inherited_const_spec: ($) => field("names", $.identifier_list),
+    var_decl: ($) => declaration($, "var", $.var_spec),
+    type_decl: ($) => declaration($, "type", $.type_spec),
+    const_spec: ($) =>
+      seq(
+        field("names", $.identifier_list),
+        optional(field("type", $.type)),
+        $._initializer,
+      ),
+    var_spec: ($) =>
+      seq(
+        field("names", $.identifier_list),
+        choice(
+          seq(field("type", $.type), optional($._initializer)),
+          $._initializer,
+        ),
+      ),
+    _initializer: ($) =>
+      seq(followed($, "="), field("value", $.expression_list)),
+    type_spec: ($) => choice($.type_def, $.alias_decl),
+    type_def: ($) =>
+      seq(
+        field("name", $.identifier),
+        optional(alias($._decl_parameters, $.type_parameters)),
+        field("type", $.type),
+      ),
+    alias_decl: ($) =>
+      seq(
+        field("name", $.identifier),
+        optional(alias($._decl_parameters, $.type_parameters)),
+        followed($, "="),
+        field("type", $.type),
+      ),
+    _decl_parameters: ($) =>
+      seq(
+        followed($, "["),
+        choice(
+          seq(
+            $.type_param_decl,
+            comma($),
+            optional(seq(list($, $.type_param_decl), optional(comma($)))),
+          ),
+          alias($._definite_param, $.type_param_decl),
+        ),
+        "]",
+      ),
+    _definite_param: ($) =>
+      choice(
+        seq(
+          field("names", alias($._multiple_names, $.identifier_list)),
+          field("constraint", $.type_constraint),
+        ),
+        seq(
+          field("names", alias($._single_name, $.identifier_list)),
+          field("constraint", alias($._definite_constraint, $.type_constraint)),
+        ),
+      ),
+    _multiple_names: ($) =>
+      seq($.identifier, repeat1(seq(comma($), $.identifier))),
+    _definite_constraint: ($) => alias($._definite_element, $.type_elem),
+    _definite_element: ($) =>
+      prec.dynamic(
+        2,
+        seq(
+          choice(
+            alias($._named_term, $.type_term),
+            seq(
+              repeat(seq($.type_term, followed($, "|"))),
+              alias($._definite_term, $.type_term),
+            ),
+          ),
+          repeat(seq(followed($, "|"), $.type_term)),
+        ),
+      ),
+    _named_term: ($) => alias($._named_type, $.type),
+    _definite_term: ($) =>
+      choice(seq(followed($, "~"), $.type), alias($._definite_type, $.type)),
+    _definite_type: ($) => definiteType($, $._definite_lit),
+    _definite_lit: ($) =>
+      choice($._non_pointer_lit, alias($._definite_pointer, $.pointer_type)),
+    _definite_pointer: ($) =>
+      seq(followed($, "*"), field("base", alias($._definite_type, $.type))),
+    type_parameters: ($) =>
+      seq(
+        followed($, "["),
+        list($, $.type_param_decl),
+        optional(comma($)),
+        "]",
+      ),
+    type_param_decl: ($) =>
+      seq(
+        field("names", $.identifier_list),
+        field("constraint", $.type_constraint),
+      ),
+    type_constraint: ($) => $.type_elem,
+    type_args: ($) => typeArguments($, $.type_list),
+    _suffix_type_args: ($) =>
+      typeArguments($, alias($._suffix_type_list, $.type_list)),
+    _suffix_type_list: ($) =>
+      choice(
+        alias($._definite_type, $.type),
+        seq($.type, repeat1(seq(comma($), $.type))),
+      ),
+    type_list: ($) => list($, $.type),
+    identifier_list: ($) => list($, $.identifier),
+    _named_type: ($) => seq($.type_name, optional($.type_args)),
+    _operand_type: ($) => definiteType($, $._operand_lit),
+    _operand_lit: ($) =>
+      typeLiteral($, alias($._operand_channel, $.channel_type)),
+    _operand_channel: ($) => seq($._channel_head, field("element", $.type)),
+    type: ($) =>
+      choice($._named_type, $.type_lit, seq(followed($, "("), $.type, ")")),
+    type_name: ($) => choice($.identifier, $.qualified_ident),
+    qualified_ident: ($) =>
+      seq(
+        field("package", $.identifier),
+        followed($, "."),
+        field("name", $.identifier),
+      ),
+    type_lit: ($) => choice($._non_pointer_lit, $.pointer_type),
+    _non_pointer_lit: ($) => typeLiteral($, $.channel_type),
+    array_type: ($) =>
+      seq(
+        followed($, "["),
+        field("length", $.expression),
+        "]",
+        field("element", $.type),
+      ),
+    slice_type: ($) => seq(followed($, "["), "]", field("element", $.type)),
+    pointer_type: ($) => seq(followed($, "*"), field("base", $.type)),
+    struct_type: ($) =>
+      seq(followedKeyword($, "struct"), group($, $.field_decl, "{", "}")),
+    field_decl: ($) =>
+      seq(
+        choice(
+          seq(field("names", $.identifier_list), field("type", $.type)),
+          $.embedded_field,
+        ),
+        optional(field("tag", $.string_lit)),
+      ),
+    embedded_field: ($) => seq(optional(followed($, "*")), $._named_type),
+    interface_type: ($) =>
+      seq(
+        followedKeyword($, "interface"),
+        group($, $.interface_elem, "{", "}"),
+      ),
+    interface_elem: ($) => choice($.method_elem, $.type_elem),
+    method_elem: ($) => seq(field("name", $.identifier), $.signature),
+    type_elem: ($) =>
+      seq($.type_term, repeat(seq(followed($, "|"), $.type_term))),
+    type_term: ($) => seq(optional(followed($, "~")), $.type),
+    channel_type: ($) =>
+      seq(choice($._channel_head, $._receive_head), field("element", $.type)),
+    _channel_head: ($) =>
+      prec.right(seq(followedKeyword($, "chan"), optional(followed($, "<-")))),
+    _receive_head: ($) => seq(followed($, "<-"), followedKeyword($, "chan")),
+    map_type: ($) =>
+      seq(
+        followedKeyword($, "map"),
+        followed($, "["),
+        field("key", $.type),
+        "]",
+        field("element", $.type),
+      ),
+    function_type: ($) => seq(followedKeyword($, "func"), $.signature),
+    signature: ($) => prec.right(seq($.parameters, optional($.result))),
+    parameters: ($) => parameters($, $.parameter_list),
+    result: ($) =>
+      choice(prec.dynamic(1, alias($._results, $.parameters)), $.type),
+    _results: ($) =>
+      parameters($, alias($._fixed_parameters, $.parameter_list)),
+    parameter_list: ($) =>
+      choice(
+        $._fixed_parameters,
+        seq(
+          optional(seq(list($, $.parameter_decl), comma($))),
+          alias($._named_variadic, $.parameter_decl),
+        ),
+        seq(
+          optional(
+            seq(
+              list($, alias($._unnamed_parameter, $.parameter_decl)),
+              comma($),
+            ),
+          ),
+          alias($._variadic, $.parameter_decl),
+        ),
+      ),
+    _fixed_parameters: ($) =>
+      choice(
+        list($, $.parameter_decl),
+        list($, alias($._unnamed_parameter, $.parameter_decl)),
+      ),
+    parameter_decl: ($) =>
+      seq(field("names", $.identifier_list), field("type", $.type)),
+    _unnamed_parameter: ($) => field("type", $.type),
+    _named_variadic: ($) =>
+      seq(
+        field("names", alias($._single_name, $.identifier_list)),
+        $._variadic,
+      ),
+    _variadic: ($) => seq(followed($, "..."), field("type", $.type)),
+    literal_type: ($) => choice($._named_type, $._unnamed_literal_type),
+    _unnamed_literal_type: ($) =>
+      choice(
+        $.struct_type,
+        $.array_type,
+        $.slice_type,
+        $.map_type,
+        seq(
+          followed($, "["),
+          followed($, "..."),
+          "]",
+          field("element", $.type),
+        ),
+      ),
+    literal_value: ($) =>
+      seq(
+        followed($, "{"),
+        optional(seq($.element_list, optional(comma($)))),
+        "}",
+      ),
+    element_list: ($) => list($, $.keyed_element),
+    keyed_element: ($) =>
+      seq(optional(seq($.key, followed($, ":"))), $.element),
+    key: ($) => choice($.expression, $.literal_value),
+    element: ($) => choice($.expression, $.literal_value),
+    method_expr: ($) =>
+      seq(
+        field("type", alias($._operand_type, $.type)),
+        followed($, "."),
+        field("name", $.identifier),
+      ),
+    selector: ($) => seq(followed($, "."), field("name", $.identifier)),
+    index: ($) => seq(followed($, "["), $.expression, optional(comma($)), "]"),
+    slice: ($) =>
+      seq(
+        followed($, "["),
+        optional(field("low", $.expression)),
+        followed($, ":"),
+        optional(
+          seq(
+            field("high", $.expression),
+            optional(seq(followed($, ":"), field("max", $.expression))),
+          ),
+        ),
+        "]",
+      ),
+    type_assertion: ($) =>
+      seq(followed($, "."), followed($, "("), field("type", $.type), ")"),
+    arguments: ($) =>
+      seq(
+        followed($, "("),
+        optional(
+          seq(
+            choice(
+              $.expression_list,
+              seq(
+                field("type", alias($._definite_type, $.type)),
+                optional(seq(comma($), $.expression_list)),
+              ),
+            ),
+            optional(followed($, "...")),
+            optional(comma($)),
+          ),
+        ),
+        ")",
+      ),
+    conversion: ($) =>
+      seq(
+        field("type", alias($._operand_type, $.type)),
+        followed($, "("),
+        field("value", $.expression),
+        optional(comma($)),
+        ")",
+      ),
+    basic_lit: ($) =>
+      choice(
+        seq(choice($.int_lit, $.float_lit, $.imaginary_lit), $._number_end),
+        $.rune_lit,
+        $.string_lit,
+      ),
+    int_lit: ($) =>
+      choice(
+        alias($._decimal_head, $.decimal_lit),
+        $.binary_lit,
+        $.octal_lit,
+        alias($._hex_head, $.hex_lit),
+      ),
+    _decimal_head: ($) => digits($, $._decimal_digits, token(/[0-9]+/)),
+    binary_lit: ($) => based($, /0[bB]/, $._binary_digits),
+    octal_lit: ($) =>
+      choice(
+        based($, /0[oO]/, $._octal_digits),
+        digits($, $._octal_digits, $._octal_head),
+      ),
+    _hex_head: ($) => based($, /0[xX]/, $._hex_digits),
+    float_lit: ($) => choice($.decimal_float_lit, $.hex_float_lit),
+    decimal_float_lit: ($) => {
+      const fraction = digits($, $._decimal_digits);
+      const power = exponent($, $._decimal_exponent);
+      return choice(
+        seq($._decimal_head, power),
+        seq(
+          choice(
+            seq(
+              $._decimal_head,
+              alias($._point, $.decimal_point),
+              optional(fraction),
+            ),
+            seq(alias(".", $.decimal_point), fraction),
+          ),
+          optional(power),
+        ),
+      );
+    },
+    hex_float_lit: ($) => {
+      const fraction = digits($, $._hex_digits);
+      const point = alias($._point, $.decimal_point);
+      return seq(
+        choice(
+          seq($._hex_head, optional(seq(point, optional(fraction)))),
+          seq(alias(token(/0[xX]/), $.base_prefix), point, fraction),
+        ),
+        exponent($, $._hex_exponent),
+      );
+    },
+    imaginary_lit: ($) =>
+      seq(choice($.int_lit, $.float_lit), $.imaginary_suffix),
+    string_lit: ($) => choice($.raw_string_lit, $.interpreted_string_lit),
+    raw_string_lit: ($) =>
+      seq(
+        "\x60",
+        optional(alias($._raw_content, $.string_content)),
+        alias($._raw_close, "\x60"),
+      ),
+    interpreted_string_lit: ($) =>
+      seq(
+        '"',
+        repeat(
+          choice(
+            alias($._string_content, $.string_content),
+            $.escape,
+            $.numeric_escape,
+          ),
+        ),
+        alias($._string_close, '"'),
+      ),
+    rune_lit: ($) =>
+      seq(
+        "'",
+        choice(
+          alias($._rune_content, $.rune_content),
+          $.escape,
+          $.numeric_escape,
+        ),
+        alias($._rune_close, "'"),
+      ),
+    numeric_escape: ($) =>
+      choice(
+        ...["byte", "short", "long", "octal"].map((kind) =>
+          seq(
+            alias($[`_${kind}_prefix`], $.escape_prefix),
+            alias($[`_${kind}_escape`], $.escape_digits),
+          ),
+        ),
+      ),
+    _semicolon: ($) =>
+      choice(seq(";", repeat($._newline)), repeat1($._newline)),
+    _newline: ($) =>
+      choice($._lf, alias($._multiline_comment, $.block_comment)),
+    _lf: () => /\n/,
+    line_comment: ($) =>
+      choice(
+        alias($._empty_line, "//"),
+        seq(alias($._line_open, "//"), alias($._line_text, $.comment_text)),
+      ),
+    block_comment: ($) => blockComment($, $._inline_open),
+    _multiline_comment: ($) => blockComment($, $._multiline_open),
+  },
+});

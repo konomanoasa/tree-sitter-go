@@ -1,0 +1,47 @@
+==================
+If headers reserve braces following a bare type name
+:error
+==================
+package p
+func f(){ if T{} == x {} }
+---
+
+==================
+Else must not start on a new line after a block
+:error
+==================
+package p
+func f(){ if ok {}
+else {} }
+---
+
+==================
+An empty for clause keeps both semicolons
+==================
+package p
+func f(){ for ;; {} }
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (function_decl
+      name: (identifier)
+      (signature
+        (parameters))
+      (function_body
+        (block
+          (statement_list
+            (statement
+              (for_stmt
+                (for_clause)
+                body: (block)))))))))
+
+==================
+A receive case requires a receive operation
+:error
+==================
+package p
+func f(){ select {case f():} }
+---

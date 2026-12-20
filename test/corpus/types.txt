@@ -1,0 +1,94 @@
+==================
+An interface type set owns its approximation and union
+==================
+package p
+type N interface{ ~int | string }
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (declaration
+      (type_decl
+        (type_spec
+          (type_def
+            name: (identifier)
+            type: (type
+              (type_lit
+                (interface_type
+                  (interface_elem
+                    (type_elem
+                      (type_term
+                        (type
+                          (type_name
+                            (identifier))))
+                      (type_term
+                        (type
+                          (type_name
+                            (identifier)))))))))))))))
+
+==================
+A struct distinguishes named fields from embedded types
+==================
+package p
+type S struct{X, Y T; *U}
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (declaration
+      (type_decl
+        (type_spec
+          (type_def
+            name: (identifier)
+            type: (type
+              (type_lit
+                (struct_type
+                  (field_decl
+                    names: (identifier_list
+                      (identifier)
+                      (identifier))
+                    type: (type
+                      (type_name
+                        (identifier))))
+                  (field_decl
+                    (embedded_field
+                      (type_name
+                        (identifier)))))))))))))
+
+==================
+A parenthesized slice constraint cannot be an array length
+==================
+package p
+type A[P ([]T)] int
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (declaration
+      (type_decl
+        (type_spec
+          (type_def
+            name: (identifier)
+            (type_parameters
+              (type_param_decl
+                names: (identifier_list
+                  (identifier))
+                constraint: (type_constraint
+                  (type_elem
+                    (type_term
+                      (type
+                        (type
+                          (type_lit
+                            (slice_type
+                              element: (type
+                                (type_name
+                                  (identifier))))))))))))
+            type: (type
+              (type_name
+                (identifier)))))))))

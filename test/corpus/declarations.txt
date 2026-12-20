@@ -1,0 +1,65 @@
+==================
+An array alias owns its length and pointer element
+==================
+package p
+type A = [n]*T
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (declaration
+      (type_decl
+        (type_spec
+          (alias_decl
+            name: (identifier)
+            type: (type
+              (type_lit
+                (array_type
+                  length: (expression
+                    (unary_expr
+                      (primary_expr
+                        (operand
+                          (identifier)))))
+                  element: (type
+                    (type_lit
+                      (pointer_type
+                        base: (type
+                          (type_name
+                            (identifier)))))))))))))))
+
+==================
+A grouped constant declaration omits only subsequent initializers
+==================
+package p
+const (A=iota; B)
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (declaration
+      (const_decl
+        (const_spec
+          names: (identifier_list
+            (identifier))
+          value: (expression_list
+            (expression
+              (unary_expr
+                (primary_expr
+                  (operand
+                    (identifier)))))))
+        (const_spec
+          names: (identifier_list
+            (identifier)))))))
+
+==================
+A call requires a comma before a newline after its last argument
+:error
+==================
+package p
+var x = f(a
+)
+---

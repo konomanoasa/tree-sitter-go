@@ -1,0 +1,41 @@
+==================
+Package clause owns the name and the file owns the semicolon
+:cst
+==================
+package p;
+---
+
+0:0  - 0:10   source_file
+0:0  - 0:9      package_clause
+0:0  - 0:7        "package"
+0:8  - 0:9        name: identifier `p`
+0:9  - 0:10     ";"
+
+==================
+Comments preserve text on both sides of a package clause
+==================
+/* a */
+package p // b
+---
+
+(source_file
+  (block_comment
+    (comment_text))
+  (package_clause
+    name: (identifier))
+  (line_comment
+    (comment_text)))
+
+==================
+A package clause requires a name
+:error
+==================
+package
+---
+
+==================
+A keyword prefix does not split an identifier
+:error
+==================
+packagex
+---

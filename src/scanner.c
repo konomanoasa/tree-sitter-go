@@ -1,0 +1,319 @@
+#include "tree_sitter/parser.h"
+#include "tokens.h"
+#include <string.h>
+
+void *tree_sitter_go_external_scanner_create(void) {
+  return NULL;
+}
+void tree_sitter_go_external_scanner_destroy(void *payload) {
+  (void)payload;
+}
+unsigned
+tree_sitter_go_external_scanner_serialize(void *payload, char *buffer) {
+  (void)payload;
+  (void)buffer;
+  return 0;
+}
+void tree_sitter_go_external_scanner_deserialize(
+  void *payload,
+  const char *buffer,
+  unsigned length
+) {
+  (void)payload;
+  (void)buffer;
+  (void)length;
+}
+
+static void advance(TSLexer *lexer) {
+  lexer->advance(lexer, false);
+}
+
+static bool source_char(int32_t c) {
+  return c > 0 && c != 0xfeff && (c < 0xd800 || c > 0xdfff);
+}
+
+static void look_past_boundary(TSLexer *lexer) {
+  if (lexer->lookahead > 127 || lexer->lookahead < 0) advance(lexer);
+}
+
+static int32_t take_source_char(TSLexer *lexer) {
+  const int32_t c = lexer->lookahead;
+  if (c >= 0xd800 && c <= 0xdbff) {
+    advance(lexer);
+    const int32_t low = lexer->lookahead;
+    if (low < 0xdc00 || low > 0xdfff) return -1;
+    advance(lexer);
+    return 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00);
+  }
+  if (!source_char(c)) {
+    look_past_boundary(lexer);
+    return -1;
+  }
+  advance(lexer);
+  return c;
+}
+
+static bool scan_word(TSLexer *lexer, const bool *valid) {
+  const uint32_t starts = sizeof(identifier_start) / sizeof(*identifier_start);
+  const uint32_t digits = sizeof(decimal_digits) / sizeof(*decimal_digits);
+  char word[sizeof(keywords[0].name)];
+  size_t length = 0;
+  for (;;) {
+    lexer->mark_end(lexer);
+    const int32_t c = take_source_char(lexer);
+    if (
+      c < 0 ||
+      (!set_contains(identifier_start, starts, c) &&
+        (!length || !set_contains(decimal_digits, digits, c)))
+    )
+      break;
+    if (c > 127) length = sizeof(word);
+    else if (length < sizeof(word)) word[length++] = (char)c;
+  }
+  if (!length) return false;
+  lexer->result_symbol = IDENTIFIER;
+  if (length < sizeof(word)) {
+    word[length] = '\0';
+    for (size_t i = 0; i < sizeof(keywords) / sizeof(*keywords); i++) {
+      if (!strcmp(word, keywords[i].name)) {
+        lexer->result_symbol = keywords[i].token;
+        break;
+      }
+    }
+  }
+  return valid[lexer->result_symbol];
+}
+
+static bool octal_head(TSLexer *lexer) {
+  advance(lexer);
+  bool more = false;
+  while (lexer->lookahead >= '0' && lexer->lookahead <= '7') {
+    more = true;
+    advance(lexer);
+  }
+  lexer->mark_end(lexer);
+  while (
+    lexer->lookahead == '_' ||
+    (lexer->lookahead >= '0' && lexer->lookahead <= '9')
+  ) {
+    more = true;
+    advance(lexer);
+  }
+  if (
+    !more ||
+    lexer->lookahead == '.' ||
+    lexer->lookahead == 'e' ||
+    lexer->lookahead == 'E' ||
+    lexer->lookahead == 'i'
+  )
+    return false;
+  lexer->result_symbol = OCTAL_HEAD;
+  return true;
+}
+
+static bool emit(TSLexer *lexer, enum Token token) {
+  lexer->result_symbol = token;
+  lexer->mark_end(lexer);
+  return true;
+}
+
+static bool text(TSLexer *lexer, enum Token token, int32_t delimiter) {
+  const bool escaped = token == STRING_CONTENT || token == RUNE_CONTENT;
+  bool any = false;
+  lexer->result_symbol = token;
+  while (lexer->lookahead != delimiter) {
+    const int32_t c = lexer->lookahead;
+    if (escaped && (c == '\\' || c == '\n')) break;
+    const bool star = token == BLOCK_TEXT && c == '*';
+    if (star || !source_char(c)) lexer->mark_end(lexer);
+    if (take_source_char(lexer) < 0 || (star && lexer->lookahead == '/'))
+      return any;
+    any = true;
+    if (token == RUNE_CONTENT) break;
+  }
+  lexer->mark_end(lexer);
+  look_past_boundary(lexer);
+  return any;
+}
+
+static bool single(TSLexer *lexer, enum Token token) {
+  advance(lexer);
+  return emit(lexer, token);
+}
+
+static unsigned digit(int32_t c) {
+  if (c >= '0' && c <= '9') return (unsigned)(c - '0');
+  if (c >= 'a' && c <= 'f') return (unsigned)(c - 'a' + 10);
+  if (c >= 'A' && c <= 'F') return (unsigned)(c - 'A' + 10);
+  return 16;
+}
+
+static bool number_part(TSLexer *lexer, const bool *valid) {
+  int32_t c = lexer->lookahead;
+  if (c == '_' && valid[DIGIT_SEPARATOR]) return single(lexer, DIGIT_SEPARATOR);
+  if (c == '.' && valid[POINT]) return single(lexer, POINT);
+  if (c == 'i' && valid[IMAGINARY_SUFFIX])
+    return single(lexer, IMAGINARY_SUFFIX);
+  if ((c == 'e' || c == 'E') && valid[DECIMAL_EXPONENT])
+    return single(lexer, DECIMAL_EXPONENT);
+  if ((c == 'p' || c == 'P') && valid[HEX_EXPONENT])
+    return single(lexer, HEX_EXPONENT);
+  enum Token token = valid[HEX_DIGITS] ? HEX_DIGITS
+    : valid[OCTAL_DIGITS]              ? OCTAL_DIGITS
+    : valid[BINARY_DIGITS]             ? BINARY_DIGITS
+                                       : DECIMAL_DIGITS;
+  unsigned base = token == HEX_DIGITS ? 16
+    : token == OCTAL_DIGITS           ? 8
+    : token == BINARY_DIGITS          ? 2
+                                      : 10;
+  if (valid[token] && digit(c) < base) {
+    do advance(lexer);
+    while (digit(lexer->lookahead) < base);
+    if (base < 10 && lexer->lookahead == '.') return false;
+    return emit(lexer, token);
+  }
+  return valid[NUMBER_END] && emit(lexer, NUMBER_END);
+}
+
+static bool escape_digits(TSLexer *lexer, enum Token token) {
+  unsigned length = token == OCTAL_ESCAPE ? 3
+    : token == BYTE_ESCAPE                ? 2
+    : token == SHORT_ESCAPE               ? 4
+                                          : 8;
+  unsigned base = token == OCTAL_ESCAPE ? 8 : 16;
+  unsigned value = 0;
+  for (unsigned i = 0; i < length; i++) {
+    unsigned d = digit(lexer->lookahead);
+    if (d >= base) return false;
+    value = value * base + d;
+    advance(lexer);
+  }
+  if (
+    value > 0x10ffff ||
+    (value >= 0xd800 && value <= 0xdfff) ||
+    (base == 8 && value > 255)
+  )
+    return false;
+  return emit(lexer, token);
+}
+
+static bool escape(TSLexer *lexer, int32_t quote) {
+  advance(lexer);
+  int32_t c = lexer->lookahead;
+  if (
+    c == quote ||
+    c == '\\' ||
+    c == 'a' ||
+    c == 'b' ||
+    c == 'f' ||
+    c == 'n' ||
+    c == 'r' ||
+    c == 't' ||
+    c == 'v'
+  )
+    return single(lexer, ESCAPE);
+  if (c == 'x') return single(lexer, BYTE_PREFIX);
+  if (c == 'u') return single(lexer, SHORT_PREFIX);
+  if (c == 'U') return single(lexer, LONG_PREFIX);
+  return digit(c) < 8 && emit(lexer, OCTAL_PREFIX);
+}
+
+static bool quoted(TSLexer *lexer, const bool *valid) {
+  bool raw = valid[RAW_CLOSE];
+  bool rune = valid[RUNE_CONTENT] || valid[RUNE_CLOSE];
+  int32_t quote = raw ? '`' : rune ? '\'' : '"';
+  if (lexer->lookahead == quote) {
+    enum Token end = raw ? RAW_CLOSE : rune ? RUNE_CLOSE : STRING_CLOSE;
+    return valid[end] && single(lexer, end);
+  }
+  enum Token token = raw ? RAW_CONTENT : rune ? RUNE_CONTENT : STRING_CONTENT;
+  if (!valid[token]) return false;
+  if (!raw && lexer->lookahead == '\\') return escape(lexer, quote);
+  return text(lexer, token, quote);
+}
+
+static bool short_operator(TSLexer *lexer, enum Token token) {
+  int32_t first = lexer->lookahead;
+  advance(lexer);
+  int32_t next = lexer->lookahead;
+  if (next == first || next == '=') return false;
+  if (first == '<' && next == '-') return false;
+  if (first == '&' && next == '^') return false;
+  return emit(lexer, token);
+}
+
+static bool comment(TSLexer *lexer, const bool *valid) {
+  advance(lexer);
+  if (lexer->lookahead == '/') {
+    advance(lexer);
+    enum Token token =
+      lexer->eof(lexer) || lexer->lookahead == '\n' ? EMPTY_LINE : LINE_OPEN;
+    return valid[token] && emit(lexer, token);
+  }
+  if (lexer->lookahead != '*') return false;
+  advance(lexer);
+  lexer->mark_end(lexer);
+  while (lexer->lookahead != '\n') {
+    int32_t c = lexer->lookahead;
+    if (take_source_char(lexer) < 0 || (c == '*' && lexer->lookahead == '/'))
+      break;
+  }
+  lexer->result_symbol =
+    lexer->lookahead == '\n' ? MULTILINE_OPEN : INLINE_OPEN;
+  look_past_boundary(lexer);
+  return valid[lexer->result_symbol];
+}
+
+bool tree_sitter_go_external_scanner_scan(
+  void *payload,
+  TSLexer *lexer,
+  const bool *valid
+) {
+  (void)payload;
+  if (valid[RECOVERY]) return false;
+  if (valid[BLOCK_TEXT]) return text(lexer, BLOCK_TEXT, 0);
+  if (valid[LINE_TEXT]) return text(lexer, LINE_TEXT, '\n');
+  if (
+    valid[NUMBER_END] ||
+    valid[DECIMAL_DIGITS] ||
+    valid[BINARY_DIGITS] ||
+    valid[OCTAL_DIGITS] ||
+    valid[HEX_DIGITS] ||
+    valid[DIGIT_SEPARATOR] ||
+    valid[DECIMAL_EXPONENT] ||
+    valid[HEX_EXPONENT]
+  )
+    return number_part(lexer, valid);
+  if (
+    valid[RAW_CLOSE] ||
+    valid[RUNE_CLOSE] ||
+    valid[RUNE_CONTENT] ||
+    valid[STRING_CLOSE]
+  )
+    return quoted(lexer, valid);
+  if (valid[BYTE_ESCAPE]) return escape_digits(lexer, BYTE_ESCAPE);
+  if (valid[SHORT_ESCAPE]) return escape_digits(lexer, SHORT_ESCAPE);
+  if (valid[LONG_ESCAPE]) return escape_digits(lexer, LONG_ESCAPE);
+  if (valid[OCTAL_ESCAPE]) return escape_digits(lexer, OCTAL_ESCAPE);
+  if (valid[OCTAL_HEAD] && lexer->lookahead == '0') return octal_head(lexer);
+  if (valid[PLUS] && lexer->lookahead == '+')
+    return short_operator(lexer, PLUS);
+  if (valid[MINUS] && lexer->lookahead == '-')
+    return short_operator(lexer, MINUS);
+  if (valid[LESS] && lexer->lookahead == '<')
+    return short_operator(lexer, LESS);
+  if (valid[AMPERSAND] && lexer->lookahead == '&')
+    return short_operator(lexer, AMPERSAND);
+  if (lexer->lookahead == '/') return comment(lexer, valid);
+  bool space = false;
+  while (
+    lexer->lookahead == ' ' ||
+    lexer->lookahead == '\t' ||
+    lexer->lookahead == '\r'
+  ) {
+    space = true;
+    advance(lexer);
+  }
+  if (space) return valid[SPACE] && emit(lexer, SPACE);
+  return scan_word(lexer, valid);
+}

@@ -1,0 +1,101 @@
+==================
+A multiline comment separates the package and a grouped import
+==================
+package p/*
+*/import (x "q")
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (block_comment
+    (comment_text))
+  (import_decl
+    (import_spec
+      name: (identifier)
+      path: (string_lit
+        (interpreted_string_lit
+          (string_content))))))
+
+==================
+An inline comment cannot separate declarations
+:error
+==================
+package p/**/import "q"
+---
+
+==================
+Floating-point literals own their mantissa leaves directly
+==================
+package p
+const a, b, c = 09.5, 0x1p-2, 0x.8p1
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (declaration
+      (const_decl
+        (const_spec
+          names: (identifier_list
+            (identifier)
+            (identifier)
+            (identifier))
+          value: (expression_list
+            (expression
+              (unary_expr
+                (primary_expr
+                  (operand
+                    (basic_lit
+                      (float_lit
+                        (decimal_float_lit
+                          (digits)
+                          (decimal_point)
+                          (digits))))))))
+            (expression
+              (unary_expr
+                (primary_expr
+                  (operand
+                    (basic_lit
+                      (float_lit
+                        (hex_float_lit
+                          (base_prefix)
+                          (digits)
+                          (exponent_marker)
+                          (exponent_sign)
+                          (digits))))))))
+            (expression
+              (unary_expr
+                (primary_expr
+                  (operand
+                    (basic_lit
+                      (float_lit
+                        (hex_float_lit
+                          (base_prefix)
+                          (decimal_point)
+                          (digits)
+                          (exponent_marker)
+                          (digits))))))))))))))
+
+==================
+An octal digit cannot be eight
+:error
+==================
+package p; var x = 08
+---
+
+==================
+Unicode escapes cannot encode a surrogate
+:error
+==================
+package p; var x = '\uD800'
+---
+
+==================
+A contiguous arrow is not a comparison followed by negation
+:error
+==================
+package p
+var x = 1<-2
+---
