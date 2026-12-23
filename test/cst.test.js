@@ -194,7 +194,7 @@ test("Public metadata describes the children and required fields of declarations
   const source = `package p
 import x "m"
 const (A = 1; B)
-type Box[T ~int | ~string] struct { value T }
+type Box[T (~int | ~string,)] struct { value T }
 func (b Box[T]) F[U any](k func(T) U, vs ...T) (U) {
   if x := k(b.value); x != nil { return x }
   for i := range vs { vs[i] += 1 }
@@ -228,6 +228,8 @@ test("A field lookup by name returns only the first child with that field", () =
   const source = `package p
 const (A = iota; B)
 type (C[P ~int] int; D[P, Q interface{}] int; E[P *[]int] int)
+type F[P (int | string), Q any] int
+var c = make(<-chan<-((chan<-(chan int))))
 func (b *Box[T]) M(int, ...string) {}
 func N(a int, b ...int) {}
 func f() {

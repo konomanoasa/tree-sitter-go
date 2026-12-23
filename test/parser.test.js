@@ -32,6 +32,7 @@ test("Spaces and comments cannot interrupt a numeric token", () => {
     for (const [left, right] of [
       ["1", "i"],
       ["1", "e+2"],
+      [".", "5"],
       ["0x", "a"],
       ["1_", "2"],
     ]) {
@@ -128,6 +129,9 @@ test("The arrow binds to the first channel unless parentheses change it", () => 
     "type C chan (<-chan T)": ["chan (<-chan T)", "<-chan T"],
     "var x = (<-chan<-chan T)(c)": ["<-chan<-chan T", "<-chan T"],
     "var x = (<-chan<-chan T(c))": ["chan<-chan T", "chan T"],
+    "var x = (<-chan<-(chan T))(c)": ["<-chan<-(chan T)", "<-(chan T)"],
+    "var x = <-chan<-(chan T)(c)": ["chan<-(chan T)", "chan T"],
+    "var x = (<-chan<-(chan T)).M": ["<-chan<-(chan T)", "<-(chan T)"],
     "var x = f(<-chan<-chan p.T.M)": ["chan<-chan p.T", "chan p.T"],
     "var x = a[<-chan<-chan<-chan T(c)]": [
       "chan<-chan<-chan T",
@@ -144,6 +148,85 @@ test("The arrow binds to the first channel unless parentheses change it", () => 
     );
   }
 });
+
+test("Each receive direction owns its parentheses and the enclosed channel's element", () => {
+  const source = "package p; var c = new(*<-chan<-chan<-((chan<-(chan int))))";
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  const channels = root.descendantsOfType("channel_type");
+  assert.deepEqual(
+    channels.map((node) => node.childForFieldName("element")?.text),
+    [
+      "<-chan<-((chan<-(chan int)))",
+      "<-((chan<-(chan int)))",
+      "<-(chan int)",
+      "int",
+    ],
+  );
+  assert.deepEqual(
+    channels[2].children.map((child) => child.type),
+    ["<-", "(", "(", "chan", "type", ")", ")"],
+  );
+});
+
+test("Parenthesized channel elements allow a leading arrow only where a type can start as an expression", () => {
+  const parser = createParser();
+  const channel = "<-chan<-(chan int)";
+  for (const [input, owner] of [
+    [`var x = f[${channel}, int]`, "type_args"],
+    [`var x = G[${channel}]{}`, "literal_type"],
+    [
+      `func f(x any) { switch x.(type) { case int, ${channel}: } }`,
+      "type_case",
+    ],
+    [`func f(G[${channel}]) {}`, "parameter_decl"],
+    [`type S struct{ G[${channel}] }`, "embedded_field"],
+    [`type C[P (int | ${channel})] int`, "type_constraint"],
+    [`type C[P *int | ${channel}] int`, "type_constraint"],
+  ]) {
+    const root = parser.parse(`package p; ${input}`).rootNode;
+    assert.equal(root.hasError, false, input);
+    const [parent] = root.descendantsOfType(owner);
+    assert.equal(
+      parent.descendantsOfType("channel_type")[0]?.text,
+      channel,
+      input,
+    );
+  }
+  for (const input of [
+    `type C ${channel}`,
+    `var x = make([]${channel})`,
+    `var x = v.(${channel})`,
+    `var x = f[int, ${channel}]`,
+    `var x G[${channel}]`,
+    `func f(x G[${channel}]) {}`,
+    `type S struct{ *G[${channel}] }`,
+    `type C[P ${channel}] int`,
+    `type C[P ~int | ${channel}] int`,
+    `type C[P any, Q (${channel})] int`,
+  ]) {
+    assert.equal(
+      parser.parse(`package p; ${input}`).rootNode.hasError,
+      true,
+      input,
+    );
+  }
+});
+
+test("A receive chain requires an initial chan and a channel for every arrow", () => {
+  const parser = createParser();
+  for (const input of [
+    "<-(chan int)",
+    "<-chan<-(int)",
+    "<-chan<-(<-chan int)",
+    "<-chan<-(chan<- int)",
+    "<-chan (<-chan<-(chan int))",
+  ]) {
+    const root = parser.parse(`package p; var c = make(${input})`).rootNode;
+    assert.equal(root.hasError, true, input);
+  }
+});
+
 test("Composite literals preserve nested values without inferred types", () => {
   const root = createParser().parse(
     'package p; var a = map[string][]int{"x": {1,2}}',
@@ -155,6 +238,30 @@ test("Composite literals preserve nested values without inferred types", () => {
       .map((n) => n.text),
     ["map[string][]int", '{"x": {1,2}}', '"x"', "{1,2}"],
   );
+});
+
+test("Comments and newlines after func preserve its range and the role of the next token", () => {
+  const parser = createParser();
+  for (const gap of ["\n", " /* a\nb */ ", "// c\r\n", "\t/**/ // c\n "]) {
+    for (const [prefix, rest, kind, name] of [
+      ["", "𝒜() {}", "function_decl", "𝒜"],
+      ["", "(t T) M() {}", "method_decl", "M"],
+      ["type F ", "(x T) T", "function_type"],
+      ["var f = ", "(x T) T { return x }", "function_lit"],
+    ]) {
+      const source = `package p\n${prefix}func${gap}${rest}`;
+      const root = parser.parse(source).rootNode;
+      assert.equal(root.hasError, false, source);
+      const [node] = root.descendantsOfType(kind);
+      assert.equal(node.firstChild?.type, "func", source);
+      assert.equal(node.firstChild.text, "func", source);
+      assert.equal(node.childForFieldName("name")?.text, name, source);
+    }
+    for (const prefix of ["type F ", "var f = "]) {
+      const source = `package p\n${prefix}func${gap}𝒜()`;
+      assert.equal(parser.parse(source).rootNode.hasError, true, source);
+    }
+  }
 });
 
 test("Generic methods keep receiver arguments and method parameters separate", () => {
@@ -597,6 +704,11 @@ test("Definite constraints and commas select type parameters in definitions and 
     "P [0]byte,",
     "P []byte | [2]byte, Q any",
     "P ([]int)",
+    "P ([]int,)",
+    "P (~int)",
+    "P (int | []byte)",
+    "P (int | string) | bool | ~byte",
+    "P (int | string), Q any",
     "P (*struct{})",
     "P (chan int)",
     "P *C | ~int",
@@ -614,5 +726,71 @@ test("Definite constraints and commas select type parameters in definitions and 
         source,
       );
     }
+  }
+});
+
+test("Only a comma outside an expression-like group forces a type parameter", () => {
+  const parser = createParser();
+  for (const group of ["(int,)", "(int | string)", "(int | string,)"]) {
+    const call = `P ${group}`;
+    const root = parser.parse(`package p; type T[${call}] int`).rootNode;
+    assert.equal(root.hasError, false, call);
+    const [array] = root.descendantsOfType("array_type");
+    assert.equal(array.childForFieldName("length")?.text, call);
+    const alias = `package p; type T[${call}] = int`;
+    assert.equal(parser.parse(alias).rootNode.hasError, true, alias);
+    for (const suffix of ["int", "= int"]) {
+      const source = `package p; type T[${call},] ${suffix}`;
+      const forced = parser.parse(source).rootNode;
+      assert.equal(forced.hasError, false, source);
+      const [param] = forced.descendantsOfType("type_param_decl");
+      assert.equal(param.childForFieldName("constraint")?.text, group, source);
+    }
+  }
+});
+
+test("Nested constraint groups keep their parentheses, operators and trailing comma", () => {
+  const source = "package p; type T[P ((~int | ~string),) | []byte] int";
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  const [outer, inner, union] = root.descendantsOfType("type_elem");
+  assert.deepEqual(
+    outer.children.map((n) => n.text),
+    ["((~int | ~string),)", "|", "[]byte"],
+  );
+  assert.deepEqual(
+    outer.firstChild?.children.map((n) => n.type),
+    ["(", "type_elem", ",", ")"],
+  );
+  assert.deepEqual(
+    inner.firstChild?.children.map((n) => n.type),
+    ["(", "type_elem", ")"],
+  );
+  assert.deepEqual(
+    union.children.map((n) => n.text),
+    ["~int", "|", "~string"],
+  );
+  for (const term of union.namedChildren)
+    assert.deepEqual(
+      term.children.map((n) => n.type),
+      ["~", "type"],
+    );
+});
+
+test("Constraint groups require a single leading name in a type declaration", () => {
+  const parser = createParser();
+  for (const input of [
+    "type T[P, Q (~int)] int",
+    "type T[P any, Q (~int)] int",
+    "type T[P int | (~string)] int",
+    "type T[P (~int | (~string))] int",
+    "type T[P ((~int,))] int",
+    "type T[P (int, string),] int",
+    "type I interface{ (~int) }",
+    "func F[P (~int)]() {}",
+    "func (T) M[P ([]int,)]() {}",
+  ]) {
+    const root = parser.parse(`package p; ${input}`).rootNode;
+    assert.equal(root.hasError, true, input);
   }
 });

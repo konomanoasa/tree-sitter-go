@@ -46,7 +46,7 @@ $(BUILD):
 $(BUILD)/%.o: src/%.c src/tree_sitter/parser.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/scanner.o: src/tokens.h
+$(BUILD)/scanner.o: src/tokens.h src/tree_sitter/alloc.h
 
 $(STATIC): $(OBJECTS)
 	$(AR) rcs $@ $^

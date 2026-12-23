@@ -1,23 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { snapshot } from "./support/cst.js";
 import { applyEdit, createParser } from "./support/parser.js";
-
-function snapshot(node) {
-  return [
-    node.type,
-    node.isNamed,
-    node.isMissing,
-    node.childCount === 0 ? node.text : null,
-    node.startIndex,
-    node.endIndex,
-    node.startPosition,
-    node.endPosition,
-    ...node.children.map((child, index) => [
-      node.fieldNameForChild(index),
-      snapshot(child),
-    ]),
-  ];
-}
 
 function editHistory(source, edits, observe) {
   const parser = createParser();
@@ -52,6 +36,21 @@ test("A line feed inside a comment separates a return from the following call", 
   assert.deepEqual(counts, [1, 2, 1]);
 });
 
+test("Editing past a comment changes a function into a method and back", () => {
+  const source = "package p\nfunc /* a\nb */ 𝒜() {}";
+  const startIndex = source.indexOf("𝒜");
+  const receiver = "(t T) ";
+  const kinds = editHistory(
+    source,
+    [
+      { startIndex, insert: receiver },
+      { startIndex, deleteCount: receiver.length },
+    ],
+    (root) => root.descendantsOfType("top_level_decl")[0].firstNamedChild.type,
+  );
+  assert.deepEqual(kinds, ["function_decl", "method_decl", "function_decl"]);
+});
+
 test("Changing a suffix forces a new reading of preceding octal digits", () => {
   const source = "package p\nvar n = 077";
   const startIndex = source.length;
@@ -77,6 +76,7 @@ test("Changing a suffix forces a new reading of preceding octal digits", () => {
 test("Editing a bracket list revises its owner and restores the original reading", () => {
   for (const [input, insert, before, after] of [
     ["type A[P *C] int", ",", "array_type", "type_parameters"],
+    ["type T[P (int | string,)] int", ",", "array_type", "type_parameters"],
     ["type T[P] int", "[0]byte", "array_type", "type_parameters"],
     ["var x = f[T]", ",U", "index", "type_args"],
     ["var x = f[T]", ":U", "index", "slice"],
@@ -99,6 +99,24 @@ test("Editing a bracket list revises its owner and restores the original reading
     );
     assert.deepEqual(kinds, [before, after, null, after, before]);
   }
+});
+
+test("Adding a conversion operand turns a channel direction into a receive operator", () => {
+  const source = "package p; var v = f(<-chan<-(chan int))";
+  const startIndex = source.lastIndexOf(")");
+  const channels = editHistory(
+    source,
+    [
+      { startIndex, insert: "(c)" },
+      { startIndex, deleteCount: 3 },
+    ],
+    (root) => root.descendantsOfType("channel_type")[0].text,
+  );
+  assert.deepEqual(channels, [
+    "<-chan<-(chan int)",
+    "chan<-(chan int)",
+    "<-chan<-(chan int)",
+  ]);
 });
 
 test("Parenthesizing a channel switches a qualified type to a method expression", () => {

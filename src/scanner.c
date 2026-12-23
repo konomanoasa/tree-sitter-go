@@ -1,27 +1,26 @@
+#include "tree_sitter/alloc.h"
 #include "tree_sitter/parser.h"
 #include "tokens.h"
 #include <string.h>
 
 void *tree_sitter_go_external_scanner_create(void) {
-  return NULL;
+  return ts_calloc(1, sizeof(bool));
 }
 void tree_sitter_go_external_scanner_destroy(void *payload) {
-  (void)payload;
+  ts_free(payload);
 }
 unsigned
 tree_sitter_go_external_scanner_serialize(void *payload, char *buffer) {
-  (void)payload;
-  (void)buffer;
-  return 0;
+  if (!payload || !*(bool *)payload) return 0;
+  buffer[0] = 1;
+  return 1;
 }
 void tree_sitter_go_external_scanner_deserialize(
   void *payload,
   const char *buffer,
   unsigned length
 ) {
-  (void)payload;
-  (void)buffer;
-  (void)length;
+  if (payload) *(bool *)payload = length && buffer[0];
 }
 
 static void advance(TSLexer *lexer) {
@@ -53,17 +52,45 @@ static int32_t take_source_char(TSLexer *lexer) {
   return c;
 }
 
-static bool scan_word(TSLexer *lexer, const bool *valid) {
-  const uint32_t starts = sizeof(identifier_start) / sizeof(*identifier_start);
+static bool starts_identifier(int32_t c) {
+  return set_contains(
+    identifier_start,
+    sizeof(identifier_start) / sizeof(*identifier_start),
+    c
+  );
+}
+
+static bool followed_by_name(TSLexer *lexer, int32_t c) {
+  for (;;) {
+    while (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+      c = take_source_char(lexer);
+    if (c != '/') return c >= 0 && starts_identifier(c);
+    c = take_source_char(lexer);
+    if (c == '/') {
+      do c = take_source_char(lexer);
+      while (c >= 0 && c != '\n');
+    } else if (c == '*') {
+      do {
+        c = take_source_char(lexer);
+        if (c < 0) return false;
+      } while (c != '*' || lexer->lookahead != '/');
+      advance(lexer);
+      c = take_source_char(lexer);
+    } else return false;
+  }
+}
+
+static bool scan_word(TSLexer *lexer, const bool *valid, bool *expect_name) {
   const uint32_t digits = sizeof(decimal_digits) / sizeof(*decimal_digits);
   char word[sizeof(keywords[0].name)];
   size_t length = 0;
+  int32_t c;
   for (;;) {
     lexer->mark_end(lexer);
-    const int32_t c = take_source_char(lexer);
+    c = take_source_char(lexer);
     if (
       c < 0 ||
-      (!set_contains(identifier_start, starts, c) &&
+      (!starts_identifier(c) &&
         (!length || !set_contains(decimal_digits, digits, c)))
     )
       break;
@@ -81,7 +108,19 @@ static bool scan_word(TSLexer *lexer, const bool *valid) {
       }
     }
   }
-  return valid[lexer->result_symbol];
+  bool named = false;
+  if (lexer->result_symbol == KW_FUNC && valid[SIGNATURE_FUNC]) {
+    named = followed_by_name(lexer, c);
+    if (!valid[KW_FUNC] && !named) lexer->result_symbol = SIGNATURE_FUNC;
+  } else if (lexer->result_symbol == IDENTIFIER) {
+    if (
+      (expect_name && *expect_name) || (valid[FUNC_NAME] && !valid[IDENTIFIER])
+    )
+      lexer->result_symbol = FUNC_NAME;
+  }
+  if (!valid[lexer->result_symbol]) return false;
+  if (expect_name) *expect_name = named;
+  return true;
 }
 
 static unsigned digit(int32_t c) {
@@ -277,7 +316,6 @@ bool tree_sitter_go_external_scanner_scan(
   TSLexer *lexer,
   const bool *valid
 ) {
-  (void)payload;
   const bool recovering = valid[RECOVERY];
   if (!recovering) {
     if (valid[BLOCK_TEXT]) return text(lexer, BLOCK_TEXT, 0);
@@ -324,6 +362,6 @@ bool tree_sitter_go_external_scanner_scan(
     case '/':
       return slash(lexer, valid);
     default:
-      return scan_word(lexer, valid);
+      return scan_word(lexer, valid, payload);
   }
 }

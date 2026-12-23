@@ -36,12 +36,21 @@ static Input make_input(const wchar_t *source) {
   return input;
 }
 
+static bool scan_once(Input *input, const bool *valid) {
+  void *scanner = tree_sitter_go_external_scanner_create();
+  assert(scanner);
+  bool scanned =
+    tree_sitter_go_external_scanner_scan(scanner, &input->lexer, valid);
+  tree_sitter_go_external_scanner_destroy(scanner);
+  return scanned;
+}
+
 static ptrdiff_t
 check_token(const wchar_t *source, enum Token token, int length) {
   Input input = make_input(source);
   bool valid[TOKEN_COUNT] = {false};
   valid[token] = true;
-  assert(tree_sitter_go_external_scanner_scan(NULL, &input.lexer, valid));
+  assert(scan_once(&input, valid));
   assert(input.lexer.result_symbol == token);
   assert(input.end - source == length);
   return input.cursor - source;
@@ -52,7 +61,7 @@ reject_token(const wchar_t *source, enum Token token, ptrdiff_t read) {
   Input input = make_input(source);
   bool valid[TOKEN_COUNT] = {false};
   valid[token] = true;
-  assert(!tree_sitter_go_external_scanner_scan(NULL, &input.lexer, valid));
+  assert(!scan_once(&input, valid));
   assert(input.cursor - source == read);
 }
 
@@ -60,9 +69,46 @@ static bool recover(const wchar_t *source, enum Token token, int length) {
   Input input = make_input(source);
   bool valid[TOKEN_COUNT];
   for (size_t i = 0; i < TOKEN_COUNT; i++) valid[i] = true;
-  return tree_sitter_go_external_scanner_scan(NULL, &input.lexer, valid) &&
+  return scan_once(&input, valid) &&
     input.lexer.result_symbol == token &&
     input.end - source == length;
+}
+
+static void check_recovered_function_name(void) {
+  void *scanner = tree_sitter_go_external_scanner_create();
+  assert(scanner);
+  char buffer[TREE_SITTER_SERIALIZATION_BUFFER_SIZE];
+  bool valid[TOKEN_COUNT];
+  for (size_t i = 0; i < TOKEN_COUNT; i++) valid[i] = true;
+  const wchar_t *source = L"func /**/ // c\r\n\xd835\xdc9c()";
+  Input input = make_input(source);
+  assert(tree_sitter_go_external_scanner_scan(scanner, &input.lexer, valid));
+  assert(input.lexer.result_symbol == KW_FUNC);
+  assert(input.end == source + 4);
+  assert(input.cursor == source + 18);
+  unsigned length = tree_sitter_go_external_scanner_serialize(scanner, buffer);
+  assert(length == 1);
+
+  tree_sitter_go_external_scanner_deserialize(scanner, NULL, 0);
+  const wchar_t *name = source + 16;
+  input = make_input(name);
+  assert(tree_sitter_go_external_scanner_scan(scanner, &input.lexer, valid));
+  assert(input.lexer.result_symbol == IDENTIFIER);
+  tree_sitter_go_external_scanner_deserialize(scanner, buffer, length);
+  input = make_input(L"/**/");
+  assert(tree_sitter_go_external_scanner_scan(scanner, &input.lexer, valid));
+  assert(input.lexer.result_symbol == RECOVERY);
+  input = make_input(name);
+  const bool expression[TOKEN_COUNT] = {[IDENTIFIER] = true};
+  assert(
+    !tree_sitter_go_external_scanner_scan(scanner, &input.lexer, expression)
+  );
+  input = make_input(name);
+  assert(tree_sitter_go_external_scanner_scan(scanner, &input.lexer, valid));
+  assert(input.lexer.result_symbol == FUNC_NAME);
+  assert(input.end == name + 2);
+  assert(tree_sitter_go_external_scanner_serialize(scanner, buffer) == 0);
+  tree_sitter_go_external_scanner_destroy(scanner);
 }
 
 int main(void) {
@@ -101,6 +147,13 @@ int main(void) {
   assert(check_token(L"\x3042\x2603\x3044", IDENTIFIER, 1) == 2);
   check_token(L"return", KW_RETURN, 6);
   check_token(L"return\xd835\xdc9c", IDENTIFIER, 8);
+  check_token(L"F()", FUNC_NAME, 1);
+  check_token(L"func /*\n*/ (x int)", SIGNATURE_FUNC, 4);
+  check_token(L"func /*", SIGNATURE_FUNC, 4);
+  reject_token(L"func //x\n F()", SIGNATURE_FUNC, 11);
+  reject_token(L"func\t/*x*/_()", SIGNATURE_FUNC, 11);
+  reject_token(L"return", FUNC_NAME, 6);
+  check_recovered_function_name();
   reject_token(L"/*x", SLASH, 3);
   reject_token(L"return", IDENTIFIER, 6);
   reject_token(L"return\xd835\xdc9c", KW_RETURN, 8);

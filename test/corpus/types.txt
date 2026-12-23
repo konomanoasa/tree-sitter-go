@@ -60,6 +60,40 @@ type S struct{X, Y T; *U}
                         (identifier)))))))))))))
 
 ==================
+A call argument has two receive directions across parentheses
+==================
+package p
+var c = make(<-chan<-(chan int))
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (declaration
+      (var_decl
+        (var_spec
+          names: (identifier_list
+            (identifier))
+          value: (expression_list
+            (expression
+              (unary_expr
+                (primary_expr
+                  operand: (primary_expr
+                    (operand
+                      (identifier)))
+                  (arguments
+                    type: (type
+                      (type_lit
+                        (channel_type
+                          element: (type
+                            (type_lit
+                              (channel_type
+                                element: (type
+                                  (type_name
+                                    (identifier)))))))))))))))))))
+
+==================
 A parenthesized slice constraint cannot be an array length
 ==================
 package p
@@ -89,6 +123,46 @@ type A[P ([]T)] int
                               element: (type
                                 (type_name
                                   (identifier))))))))))))
+            type: (type
+              (type_name
+                (identifier)))))))))
+
+==================
+The first constraint groups a union before its final term
+==================
+package p
+type T[P (~int | ~string,) | bool] int
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (declaration
+      (type_decl
+        (type_spec
+          (type_def
+            name: (identifier)
+            (type_parameters
+              (type_param_decl
+                names: (identifier_list
+                  (identifier))
+                constraint: (type_constraint
+                  (type_elem
+                    (type_term
+                      (type_elem
+                        (type_term
+                          (type
+                            (type_name
+                              (identifier))))
+                        (type_term
+                          (type
+                            (type_name
+                              (identifier))))))
+                    (type_term
+                      (type
+                        (type_name
+                          (identifier))))))))
             type: (type
               (type_name
                 (identifier)))))))))

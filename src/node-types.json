@@ -3161,6 +3161,10 @@
         {
           "type": "type",
           "named": true
+        },
+        {
+          "type": "type_elem",
+          "named": true
         }
       ]
     }

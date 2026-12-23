@@ -66,6 +66,8 @@ enum Token {
   KW_VAR,
   KW_CHAN,
   KW_FUNC,
+  FUNC_NAME,
+  SIGNATURE_FUNC,
   KW_MAP,
   KW_STRUCT,
   KW_INTERFACE,
