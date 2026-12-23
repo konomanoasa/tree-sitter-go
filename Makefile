@@ -1,5 +1,5 @@
 NAME := tree-sitter-go
-VERSION := 0.4.0
+VERSION := 0.5.0
 DESCRIPTION := Tree-sitter grammar for Go.
 HOMEPAGE_URL := https://github.com/konomanoasa/tree-sitter-go
 
