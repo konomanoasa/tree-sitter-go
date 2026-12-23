@@ -48,12 +48,21 @@ check_token(const wchar_t *source, enum Token token, int length) {
 }
 
 static void
-reject_word(const wchar_t *source, enum Token token, ptrdiff_t read) {
+reject_token(const wchar_t *source, enum Token token, ptrdiff_t read) {
   Input input = make_input(source);
   bool valid[TOKEN_COUNT] = {false};
   valid[token] = true;
   assert(!tree_sitter_go_external_scanner_scan(NULL, &input.lexer, valid));
   assert(input.cursor - source == read);
+}
+
+static bool recover(const wchar_t *source, enum Token token, int length) {
+  Input input = make_input(source);
+  bool valid[TOKEN_COUNT];
+  for (size_t i = 0; i < TOKEN_COUNT; i++) valid[i] = true;
+  return tree_sitter_go_external_scanner_scan(NULL, &input.lexer, valid) &&
+    input.lexer.result_symbol == token &&
+    input.end - source == length;
 }
 
 int main(void) {
@@ -68,6 +77,7 @@ int main(void) {
   check_token(L"-2", MINUS, 1);
   check_token(L"< -", LESS, 1);
   check_token(L"&x", AMPERSAND, 1);
+  check_token(L"/ *", SLASH, 1);
   check_token(L"//", EMPTY_LINE, 2);
   check_token(L"  /*x*/", SPACE, 2);
   check_token(L"/*x*/", INLINE_OPEN, 2);
@@ -91,9 +101,20 @@ int main(void) {
   assert(check_token(L"\x3042\x2603\x3044", IDENTIFIER, 1) == 2);
   check_token(L"return", KW_RETURN, 6);
   check_token(L"return\xd835\xdc9c", IDENTIFIER, 8);
-  reject_word(L"return", IDENTIFIER, 6);
-  reject_word(L"return\xd835\xdc9c", KW_RETURN, 8);
-  reject_word(L"\xd835\xdfd9", IDENTIFIER, 2);
+  reject_token(L"/*x", SLASH, 3);
+  reject_token(L"return", IDENTIFIER, 6);
+  reject_token(L"return\xd835\xdc9c", KW_RETURN, 8);
+  reject_token(L"\xd835\xdfd9", IDENTIFIER, 2);
   assert(check_token(L"a\xd835\xdc9cx\xd83d\xde00", IDENTIFIER, 4) == 6);
+  assert(recover(L"name+", IDENTIFIER, 4));
+  assert(recover(L"func(", KW_FUNC, 4));
+  assert(recover(L"-x", MINUS, 1));
+  assert(recover(L"/x", SLASH, 1));
+  assert(recover(L"//if\n", RECOVERY, 4));
+  assert(recover(L"/*if\n*/x", RECOVERY, 7));
+  assert(recover(L"/**/", RECOVERY, 4));
+  assert(recover(L"/*if", RECOVERY, 4));
+  assert(!recover(L" x", SPACE, 1));
+  assert(!recover(L"1", DECIMAL_DIGITS, 1));
   return 0;
 }

@@ -84,29 +84,22 @@ static bool scan_word(TSLexer *lexer, const bool *valid) {
   return valid[lexer->result_symbol];
 }
 
+static unsigned digit(int32_t c) {
+  if (c >= '0' && c <= '9') return (unsigned)(c - '0');
+  if (c >= 'a' && c <= 'f') return (unsigned)(c - 'a' + 10);
+  if (c >= 'A' && c <= 'F') return (unsigned)(c - 'A' + 10);
+  return 16;
+}
+
 static bool octal_head(TSLexer *lexer) {
   advance(lexer);
-  bool more = false;
-  while (lexer->lookahead >= '0' && lexer->lookahead <= '7') {
-    more = true;
-    advance(lexer);
-  }
+  if (lexer->lookahead != '_' && digit(lexer->lookahead) >= 10) return false;
+  while (digit(lexer->lookahead) < 8) advance(lexer);
   lexer->mark_end(lexer);
-  while (
-    lexer->lookahead == '_' ||
-    (lexer->lookahead >= '0' && lexer->lookahead <= '9')
-  ) {
-    more = true;
+  while (lexer->lookahead == '_' || digit(lexer->lookahead) < 10)
     advance(lexer);
-  }
-  if (
-    !more ||
-    lexer->lookahead == '.' ||
-    lexer->lookahead == 'e' ||
-    lexer->lookahead == 'E' ||
-    lexer->lookahead == 'i'
-  )
-    return false;
+  const int32_t next = lexer->lookahead;
+  if (next == '.' || next == 'e' || next == 'E' || next == 'i') return false;
   lexer->result_symbol = OCTAL_HEAD;
   return true;
 }
@@ -139,13 +132,6 @@ static bool text(TSLexer *lexer, enum Token token, int32_t delimiter) {
 static bool single(TSLexer *lexer, enum Token token) {
   advance(lexer);
   return emit(lexer, token);
-}
-
-static unsigned digit(int32_t c) {
-  if (c >= '0' && c <= '9') return (unsigned)(c - '0');
-  if (c >= 'a' && c <= 'f') return (unsigned)(c - 'a' + 10);
-  if (c >= 'A' && c <= 'F') return (unsigned)(c - 'A' + 10);
-  return 16;
 }
 
 static bool number_part(TSLexer *lexer, const bool *valid) {
@@ -232,6 +218,16 @@ static bool quoted(TSLexer *lexer, const bool *valid) {
   return text(lexer, token, quote);
 }
 
+static bool space(TSLexer *lexer) {
+  while (
+    lexer->lookahead == ' ' ||
+    lexer->lookahead == '\t' ||
+    lexer->lookahead == '\r'
+  )
+    advance(lexer);
+  return emit(lexer, SPACE);
+}
+
 static bool short_operator(TSLexer *lexer, enum Token token) {
   int32_t first = lexer->lookahead;
   advance(lexer);
@@ -242,15 +238,27 @@ static bool short_operator(TSLexer *lexer, enum Token token) {
   return emit(lexer, token);
 }
 
-static bool comment(TSLexer *lexer, const bool *valid) {
+static bool skip_comment(TSLexer *lexer) {
+  const bool line = lexer->lookahead == '/';
   advance(lexer);
+  text(lexer, line ? LINE_TEXT : BLOCK_TEXT, line ? '\n' : 0);
+  if (!line && lexer->lookahead == '/') return single(lexer, RECOVERY);
+  lexer->result_symbol = RECOVERY;
+  return true;
+}
+
+static bool slash(TSLexer *lexer, const bool *valid) {
+  advance(lexer);
+  if (valid[RECOVERY] && (lexer->lookahead == '/' || lexer->lookahead == '*'))
+    return skip_comment(lexer);
   if (lexer->lookahead == '/') {
     advance(lexer);
     enum Token token =
       lexer->eof(lexer) || lexer->lookahead == '\n' ? EMPTY_LINE : LINE_OPEN;
     return valid[token] && emit(lexer, token);
   }
-  if (lexer->lookahead != '*') return false;
+  if (lexer->lookahead != '*')
+    return valid[SLASH] && lexer->lookahead != '=' && emit(lexer, SLASH);
   advance(lexer);
   lexer->mark_end(lexer);
   while (lexer->lookahead != '\n') {
@@ -270,50 +278,52 @@ bool tree_sitter_go_external_scanner_scan(
   const bool *valid
 ) {
   (void)payload;
-  if (valid[RECOVERY]) return false;
-  if (valid[BLOCK_TEXT]) return text(lexer, BLOCK_TEXT, 0);
-  if (valid[LINE_TEXT]) return text(lexer, LINE_TEXT, '\n');
-  if (
-    valid[NUMBER_END] ||
-    valid[DECIMAL_DIGITS] ||
-    valid[BINARY_DIGITS] ||
-    valid[OCTAL_DIGITS] ||
-    valid[HEX_DIGITS] ||
-    valid[DIGIT_SEPARATOR] ||
-    valid[DECIMAL_EXPONENT] ||
-    valid[HEX_EXPONENT]
-  )
-    return number_part(lexer, valid);
-  if (
-    valid[RAW_CLOSE] ||
-    valid[RUNE_CLOSE] ||
-    valid[RUNE_CONTENT] ||
-    valid[STRING_CLOSE]
-  )
-    return quoted(lexer, valid);
-  if (valid[BYTE_ESCAPE]) return escape_digits(lexer, BYTE_ESCAPE);
-  if (valid[SHORT_ESCAPE]) return escape_digits(lexer, SHORT_ESCAPE);
-  if (valid[LONG_ESCAPE]) return escape_digits(lexer, LONG_ESCAPE);
-  if (valid[OCTAL_ESCAPE]) return escape_digits(lexer, OCTAL_ESCAPE);
-  if (valid[OCTAL_HEAD] && lexer->lookahead == '0') return octal_head(lexer);
-  if (valid[PLUS] && lexer->lookahead == '+')
-    return short_operator(lexer, PLUS);
-  if (valid[MINUS] && lexer->lookahead == '-')
-    return short_operator(lexer, MINUS);
-  if (valid[LESS] && lexer->lookahead == '<')
-    return short_operator(lexer, LESS);
-  if (valid[AMPERSAND] && lexer->lookahead == '&')
-    return short_operator(lexer, AMPERSAND);
-  if (lexer->lookahead == '/') return comment(lexer, valid);
-  bool space = false;
-  while (
-    lexer->lookahead == ' ' ||
-    lexer->lookahead == '\t' ||
-    lexer->lookahead == '\r'
-  ) {
-    space = true;
-    advance(lexer);
+  const bool recovering = valid[RECOVERY];
+  if (!recovering) {
+    if (valid[BLOCK_TEXT]) return text(lexer, BLOCK_TEXT, 0);
+    if (valid[LINE_TEXT]) return text(lexer, LINE_TEXT, '\n');
+    if (
+      valid[NUMBER_END] ||
+      valid[DECIMAL_DIGITS] ||
+      valid[BINARY_DIGITS] ||
+      valid[OCTAL_DIGITS] ||
+      valid[HEX_DIGITS] ||
+      valid[DIGIT_SEPARATOR] ||
+      valid[DECIMAL_EXPONENT] ||
+      valid[HEX_EXPONENT]
+    )
+      return number_part(lexer, valid);
+    if (
+      valid[RAW_CLOSE] ||
+      valid[RUNE_CLOSE] ||
+      valid[RUNE_CONTENT] ||
+      valid[STRING_CLOSE]
+    )
+      return quoted(lexer, valid);
+    if (valid[BYTE_ESCAPE]) return escape_digits(lexer, BYTE_ESCAPE);
+    if (valid[SHORT_ESCAPE]) return escape_digits(lexer, SHORT_ESCAPE);
+    if (valid[LONG_ESCAPE]) return escape_digits(lexer, LONG_ESCAPE);
+    if (valid[OCTAL_ESCAPE]) return escape_digits(lexer, OCTAL_ESCAPE);
   }
-  if (space) return valid[SPACE] && emit(lexer, SPACE);
-  return scan_word(lexer, valid);
+  switch (lexer->lookahead) {
+    case ' ':
+    case '\t':
+    case '\r':
+      // Recovery would admit spaces inside literals.
+      return !recovering && valid[SPACE] && space(lexer);
+    case '0':
+      return !recovering && valid[OCTAL_HEAD] && octal_head(lexer);
+    case '+':
+      return valid[PLUS] && short_operator(lexer, PLUS);
+    case '-':
+      return valid[MINUS] && short_operator(lexer, MINUS);
+    case '<':
+      return valid[LESS] && short_operator(lexer, LESS);
+    case '&':
+      return valid[AMPERSAND] && short_operator(lexer, AMPERSAND);
+    case '/':
+      return slash(lexer, valid);
+    default:
+      return scan_word(lexer, valid);
+  }
 }

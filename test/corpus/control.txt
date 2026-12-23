@@ -39,6 +39,54 @@ func f(){ for ;; {} }
                 body: (block)))))))))
 
 ==================
+Labels own an empty statement at the end of a clause or block
+==================
+package p
+func f(){ switch { case a: K:; default: L: M: }
+N:
+}
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (top_level_decl
+    (function_decl
+      name: (identifier)
+      (signature
+        (parameters))
+      (function_body
+        (block
+          (statement_list
+            (statement
+              (switch_stmt
+                (expr_switch_stmt
+                  (expr_case_clause
+                    (expr_case
+                      (expression_list
+                        (expression
+                          (unary_expr
+                            (primary_expr
+                              (operand
+                                (identifier)))))))
+                    (statement_list
+                      (statement
+                        (labeled_stmt
+                          label: (identifier)))))
+                  (expr_case_clause
+                    (expr_case)
+                    (statement_list
+                      (statement
+                        (labeled_stmt
+                          label: (identifier)
+                          (statement
+                            (labeled_stmt
+                              label: (identifier))))))))))
+            (statement
+              (labeled_stmt
+                label: (identifier)))))))))
+
+==================
 A receive case requires a receive operation
 :error
 ==================

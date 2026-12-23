@@ -31,6 +31,7 @@ const shortOperators = {
   "-": "_minus",
   "<": "_less",
   "&": "_ampersand",
+  "/": "_slash",
 };
 
 function operator($, ...symbols) {
@@ -101,6 +102,13 @@ function bindings($, left, names) {
 
 function header($, name) {
   return alias($[`header_${name}`], $[name]);
+}
+
+function headerPart($, name, rule) {
+  return choice(
+    seq(field(name, header($, rule)), $._semicolon),
+    followed($, ";"),
+  );
 }
 
 function expressions(inHeader) {
@@ -186,6 +194,10 @@ function caseClauses(kind) {
   };
 }
 
+function labeled($, statement) {
+  return seq(field("label", $.identifier), followed($, ":"), statement);
+}
+
 function caseHead($, item) {
   return choice(
     seq(followedKeyword($, "case"), item),
@@ -219,7 +231,7 @@ function digits($, part, first = part) {
 
 function based($, prefix, part) {
   return seq(
-    alias(token(prefix), $.base_prefix),
+    alias(prefix, $.base_prefix),
     optional($.digit_separator),
     digits($, part),
   );
@@ -292,8 +304,6 @@ export default grammar({
     [$.type, $.unnamed_parameter],
     [$.parameter_list, $._fixed_parameters],
     [$.unary_expr, $.receive_unary],
-    [$.comm_clause, $._final_list],
-    [$.labeled_stmt],
     [$.type_switch_guard, $.identifier_list],
     [$.header_operand, $.identifier_list],
     [$._single_name, $.type_name],
@@ -385,7 +395,9 @@ export default grammar({
     import_decl: ($) => declaration($, "import", $.import_spec),
     import_spec: ($) =>
       seq(
-        optional(field("name", choice($.identifier, followed($, ".")))),
+        optional(
+          choice(field("name", $.identifier), followed($, field("name", "."))),
+        ),
         field("path", $.string_lit),
       ),
     top_level_decl: ($) =>
@@ -421,13 +433,15 @@ export default grammar({
       seq(followedKeyword($, "func"), $.signature, $.function_body),
     function_body: ($) => $.block,
     block: ($) => seq(followed($, "{"), optional($.statement_list), "}"),
-    statement_list: ($) =>
-      seq(
-        repeat($._terminated_statement),
-        choice($.statement, $._terminated_statement),
-      ),
+    statement_list: ($) => choice($._terminated_list, $._final_list),
     _terminated_statement: ($) =>
-      choice(seq($.statement, $._semicolon), followed($, ";")),
+      choice(
+        seq($.statement, $._semicolon),
+        seq(optional($._bare_label), followed($, ";")),
+      ),
+    _bare_label: ($) => alias($._bare_statement, $.statement),
+    _bare_statement: ($) => alias($.bare_labeled_stmt, $.labeled_stmt),
+    bare_labeled_stmt: ($) => labeled($, optional($._bare_label)),
     statement: ($) =>
       choice(
         $.declaration,
@@ -463,12 +477,7 @@ export default grammar({
         "&=",
         "&^=",
       ),
-    labeled_stmt: ($) =>
-      seq(
-        field("label", $.identifier),
-        followed($, ":"),
-        optional($.statement),
-      ),
+    labeled_stmt: ($) => labeled($, $.statement),
     break_stmt: ($) =>
       seq(keyword($, "break"), optional(field("label", $.identifier))),
     continue_stmt: ($) =>
@@ -476,11 +485,7 @@ export default grammar({
     goto_stmt: ($) =>
       seq(followedKeyword($, "goto"), field("label", $.identifier)),
     fallthrough_stmt: ($) => keyword($, "fallthrough"),
-    _init: ($) =>
-      choice(
-        seq(field("init", header($, "simple_stmt")), $._semicolon),
-        followed($, ";"),
-      ),
+    _init: ($) => headerPart($, "init", "simple_stmt"),
     if_stmt: ($) =>
       seq(
         followedKeyword($, "if"),
@@ -509,10 +514,7 @@ export default grammar({
     for_clause: ($) =>
       seq(
         $._init,
-        choice(
-          seq(field("condition", header($, "expression")), $._semicolon),
-          followed($, ";"),
-        ),
+        headerPart($, "condition", "expression"),
         optional(field("post", alias($._post_stmt, $.simple_stmt))),
       ),
     _post_stmt: ($) =>
@@ -590,7 +592,8 @@ export default grammar({
     ...caseClauses("type_case"),
     ...caseClauses("comm"),
     _terminated_list: ($) => repeat1($._terminated_statement),
-    _final_list: ($) => seq(repeat($._terminated_statement), $.statement),
+    _final_list: ($) =>
+      seq(optional($._terminated_list), choice($.statement, $._bare_label)),
     go_stmt: ($) => seq(followedKeyword($, "go"), $._call),
     defer_stmt: ($) => seq(followedKeyword($, "defer"), $._call),
     _call: ($) => alias($.call_expr, $.primary_expr),
@@ -780,7 +783,12 @@ export default grammar({
     channel_type: ($) =>
       seq(choice($._channel_head, $._receive_head), field("element", $.type)),
     _channel_head: ($) =>
-      prec.right(seq(followedKeyword($, "chan"), optional(followed($, "<-")))),
+      prec.right(
+        choice(
+          followedKeyword($, "chan"),
+          prec.dynamic(1, seq(followedKeyword($, "chan"), followed($, "<-"))),
+        ),
+      ),
     _receive_head: ($) => seq(followed($, "<-"), followedKeyword($, "chan")),
     map_type: ($) =>
       seq(
@@ -912,7 +920,7 @@ export default grammar({
         $.octal_lit,
         alias($._hex_head, $.hex_lit),
       ),
-    _decimal_head: ($) => digits($, $._decimal_digits, token(/[0-9]+/)),
+    _decimal_head: ($) => digits($, $._decimal_digits, /[0-9]+/),
     binary_lit: ($) => based($, /0[bB]/, $._binary_digits),
     octal_lit: ($) =>
       choice(
@@ -945,7 +953,7 @@ export default grammar({
       return seq(
         choice(
           seq($._hex_head, optional(seq(point, optional(fraction)))),
-          seq(alias(token(/0[xX]/), $.base_prefix), point, fraction),
+          seq(alias(/0[xX]/, $.base_prefix), point, fraction),
         ),
         exponent($, $._hex_exponent),
       );

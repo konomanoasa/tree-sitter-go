@@ -1344,16 +1344,12 @@
     "named": true,
     "fields": {
       "name": {
-        "multiple": true,
+        "multiple": false,
         "required": false,
         "types": [
           {
             "type": ".",
             "named": false
-          },
-          {
-            "type": "block_comment",
-            "named": true
           },
           {
             "type": "identifier",
@@ -1371,6 +1367,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "block_comment",
+          "named": true
+        }
+      ]
     }
   },
   {

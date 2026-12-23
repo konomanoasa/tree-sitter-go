@@ -30,6 +30,25 @@ type A = [n]*T
                             (identifier)))))))))))))))
 
 ==================
+A multiline comment after an import period does not become part of the name
+==================
+package p
+import . /*
+*/ "q"
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (import_decl
+    (import_spec
+      (block_comment
+        (comment_text))
+      path: (string_lit
+        (interpreted_string_lit
+          (string_content))))))
+
+==================
 A grouped constant declaration omits only subsequent initializers
 ==================
 package p

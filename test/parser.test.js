@@ -123,15 +123,24 @@ test("A comma disambiguates a type parameter declaration but not a single index"
 
 test("The arrow binds to the first channel unless parentheses change it", () => {
   const parser = createParser();
-  for (const [input, inner] of [
-    ["chan<-chan T", "chan T"],
-    ["chan (<-chan T)", "<-chan T"],
-  ]) {
-    const root = parser.parse(`package p; type C ${input}`).rootNode;
-    assert.equal(root.hasError, false, input);
+  for (const [source, channels] of Object.entries({
+    "type C chan<-chan T": ["chan<-chan T", "chan T"],
+    "type C chan (<-chan T)": ["chan (<-chan T)", "<-chan T"],
+    "var x = (<-chan<-chan T)(c)": ["<-chan<-chan T", "<-chan T"],
+    "var x = (<-chan<-chan T(c))": ["chan<-chan T", "chan T"],
+    "var x = f(<-chan<-chan p.T.M)": ["chan<-chan p.T", "chan p.T"],
+    "var x = a[<-chan<-chan<-chan T(c)]": [
+      "chan<-chan<-chan T",
+      "chan<-chan T",
+      "chan T",
+    ],
+  })) {
+    const root = parser.parse(`package p; ${source}`).rootNode;
+    assert.equal(root.hasError, false, source);
     assert.deepEqual(
       root.descendantsOfType("channel_type").map((n) => n.text),
-      [input, inner],
+      channels,
+      source,
     );
   }
 });
@@ -241,6 +250,47 @@ test("All semicolon triggers separate statements across a line break or multilin
       assert.equal(root.hasError, false, source);
       assert.equal(root.descendantsOfType("statement").length, 2, source);
       assert.equal(root.descendantsOfType(";").length, 0, source);
+    }
+  }
+});
+
+test("A label owns the statement after a line break regardless of indentation", () => {
+  const parser = createParser();
+  for (const before of ["", "x();", "x()\n"]) {
+    for (const indent of ["", " "]) {
+      for (const gap of ["\n", "\n ", "//t\n", "/*a\nb*/"]) {
+        const labeled = `L:${gap}for {}`;
+        const source = `package p\nfunc f(){${before}${indent}${labeled}\n}`;
+        const root = parser.parse(source).rootNode;
+        assert.equal(root.hasError, false, source);
+        assert.deepEqual(
+          root.descendantsOfType("labeled_stmt").map((n) => n.text),
+          [labeled],
+          source,
+        );
+      }
+    }
+  }
+});
+
+test("A line break after an empty labeled statement does not end it before another clause", () => {
+  const parser = createParser();
+  for (const [head, next] of [
+    ["switch{case a:", "case b:}"],
+    ["switch x.(type){case T:", "default:}"],
+    ["select{case <-a:", "case <-b:}"],
+  ]) {
+    for (const label of ["L:", "L:M:"]) {
+      for (const [gap, valid] of [
+        [";", true],
+        ["\n;\n", true],
+        ["\n", false],
+        ["//t\n", false],
+        ["/*a\nb*/", false],
+      ]) {
+        const source = `package p\nfunc f(){${head}${label}${gap}${next}}`;
+        assert.equal(parser.parse(source).rootNode.hasError, !valid, source);
+      }
     }
   }
 });
@@ -395,6 +445,30 @@ test("Long operators cannot be split to satisfy an expression context", () => {
         input === joined,
         input,
       );
+    }
+  }
+});
+
+test("A comment that a bracket does not allow cannot become a division by an indirection", () => {
+  const parser = createParser();
+  for (const [input, valid] of [
+    ["a/ *b", true],
+    ["a/ /*x*/ *b", true],
+    ["a/ /*\n*/ *b", true],
+    ["a/*x*/ *b", true],
+    ["a/*b", false],
+    ["a/*\nb", false],
+    ["a/*\n*/ *b", false],
+    ["a/*\n/**/b", false],
+  ]) {
+    for (const [open, close] of [
+      ["(", ")"],
+      ["f(", ")"],
+      ["m[", "]"],
+      ["T{", "}"],
+    ]) {
+      const source = `package p\nvar v = ${open}${input}${close}\n`;
+      assert.equal(parser.parse(source).rootNode.hasError, !valid, source);
     }
   }
 });
