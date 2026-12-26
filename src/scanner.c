@@ -64,7 +64,7 @@ static bool followed_by_name(TSLexer *lexer, int32_t c) {
   for (;;) {
     while (c == ' ' || c == '\t' || c == '\n' || c == '\r')
       c = take_source_char(lexer);
-    if (c != '/') return c >= 0 && starts_identifier(c);
+    if (c != '/') return starts_identifier(c);
     c = take_source_char(lexer);
     if (c == '/') {
       do c = take_source_char(lexer);
@@ -89,9 +89,8 @@ static bool scan_word(TSLexer *lexer, const bool *valid, bool *expect_name) {
     lexer->mark_end(lexer);
     c = take_source_char(lexer);
     if (
-      c < 0 ||
-      (!starts_identifier(c) &&
-        (!length || !set_contains(decimal_digits, digits, c)))
+      !starts_identifier(c) &&
+      !(length && set_contains(decimal_digits, digits, c))
     )
       break;
     if (c > 127) length = sizeof(word);
@@ -278,12 +277,17 @@ static bool short_operator(TSLexer *lexer, enum Token token) {
 }
 
 static bool skip_comment(TSLexer *lexer) {
-  const bool line = lexer->lookahead == '/';
+  const bool block = lexer->lookahead == '*';
+  int32_t previous = 0;
   advance(lexer);
-  text(lexer, line ? LINE_TEXT : BLOCK_TEXT, line ? '\n' : 0);
-  if (!line && lexer->lookahead == '/') return single(lexer, RECOVERY);
-  lexer->result_symbol = RECOVERY;
-  return true;
+  while (!lexer->eof(lexer)) {
+    const int32_t c = lexer->lookahead;
+    if (!block && c == '\n') break;
+    advance(lexer);
+    if (block && previous == '*' && c == '/') break;
+    previous = c;
+  }
+  return emit(lexer, RECOVERY);
 }
 
 static bool slash(TSLexer *lexer, const bool *valid) {

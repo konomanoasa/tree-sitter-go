@@ -229,6 +229,7 @@ test("A field lookup by name returns only the first child with that field", () =
 const (A = iota; B)
 type (C[P ~int] int; D[P, Q interface{}] int; E[P *[]int] int)
 type F[P (int | string), Q any] int
+type G[P ([]int) | 0 + 1] int
 var c = make(<-chan<-((chan<-(chan int))))
 func (b *Box[T]) M(int, ...string) {}
 func N(a int, b ...int) {}

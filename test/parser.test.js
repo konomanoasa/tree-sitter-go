@@ -749,6 +749,41 @@ test("Only a comma outside an expression-like group forces a type parameter", ()
   }
 });
 
+test("A value cannot turn a definite constraint into a term of an array length", () => {
+  const parser = createParser();
+  for (const params of [
+    "P ([]int) | 0",
+    "P ([]int,) | 0",
+    "P ([]int) | string | 0",
+    "P (([]int)) | (0)",
+    "P (*chan int) | f()",
+  ]) {
+    const source = `package p; type T[${params}] int`;
+    assert.equal(parser.parse(source).rootNode.hasError, true, source);
+  }
+  for (const [declaration, length, left] of [
+    ["type T[P ([]int) | 0 + 1] int", "P ([]int) | 0 + 1", "P ([]int) | 0"],
+    ["type T[P ([]int) | 0 == 1] int", "P ([]int) | 0 == 1", "P ([]int) | 0"],
+    ["type T[P ([]int) * 2 | 0] int", "P ([]int) * 2 | 0", "P ([]int) * 2"],
+    ["type T[P ([]int)(x) | 0] int", "P ([]int)(x) | 0", "P ([]int)(x)"],
+    ["type T[P ([]int, x) | 0] int", "P ([]int, x) | 0", "P ([]int, x)"],
+    ["type T[p.P ([]int) | 0] int", "p.P ([]int) | 0", "p.P ([]int)"],
+    ["type T[x | P ([]int) | 0] int", "x | P ([]int) | 0", "x | P ([]int)"],
+    ["type T = [P ([]int) | 0]int", "P ([]int) | 0", "P ([]int)"],
+    ["var x [P ([]int) | 0]int", "P ([]int) | 0", "P ([]int)"],
+  ]) {
+    const root = parser.parse(`package p; ${declaration}`).rootNode;
+    assert.equal(root.hasError, false, declaration);
+    const [array] = root.descendantsOfType("array_type");
+    const expression = array.childForFieldName("length");
+    assert.deepEqual(
+      [expression?.text, expression?.childForFieldName("left")?.text],
+      [length, left],
+      declaration,
+    );
+  }
+});
+
 test("Nested constraint groups keep their parentheses, operators and trailing comma", () => {
   const source = "package p; type T[P ((~int | ~string),) | []byte] int";
   const root = createParser().parse(source).rootNode;

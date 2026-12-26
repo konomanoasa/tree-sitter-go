@@ -167,6 +167,8 @@ int main(void) {
   assert(recover(L"/*if\n*/x", RECOVERY, 7));
   assert(recover(L"/**/", RECOVERY, 4));
   assert(recover(L"/*if", RECOVERY, 4));
+  assert(recover(L"//\xfeff if\n", RECOVERY, 6));
+  assert(recover(L"/*\xd800 if\xfeff/ */x", RECOVERY, 11));
   assert(!recover(L" x", SPACE, 1));
   assert(!recover(L"1", DECIMAL_DIGITS, 1));
   return 0;

@@ -50,47 +50,24 @@ const operators = [
   ["*", "/", "%", "<<", ">>", "&", "&^"],
 ];
 
-function expression($, self, unary) {
-  return choice(
-    unary,
-    ...operators.map((ops, level) =>
-      prec.left(
-        level + 1,
-        seq(
-          field("left", self),
-          followed($, field("operator", operator($, ...ops))),
-          field("right", self),
-        ),
-      ),
-    ),
-  );
+function binary($, left, right, symbols = operators.flat()) {
+  return operators.flatMap((level, index) => {
+    const accepted = level.filter((symbol) => symbols.includes(symbol));
+    return accepted.length === 0
+      ? []
+      : prec.left(
+          index + 1,
+          seq(
+            field("left", left),
+            followed($, field("operator", operator($, ...accepted))),
+            field("right", right),
+          ),
+        );
+  });
 }
 
-function unaryExpression($, self, primary) {
-  return choice(
-    primary,
-    seq(
-      followed(
-        $,
-        field("operator", operator($, "+", "-", "!", "^", "*", "&", "<-")),
-      ),
-      field("operand", self),
-    ),
-  );
-}
-
-function suffix($, self) {
-  return seq(
-    field("operand", self),
-    choice(
-      $.selector,
-      $.index,
-      alias($._suffix_type_args, $.type_args),
-      $.slice,
-      $.type_assertion,
-      $.arguments,
-    ),
-  );
+function nameOrPrimary($) {
+  return choice(alias($._name_primary, $.primary_expr), $.primary_expr);
 }
 
 function bindings($, left, names) {
@@ -115,26 +92,50 @@ function expressions(inHeader) {
   const rule = (name) => (inHeader ? `header_${name}` : name);
   const single = `_${rule("single_expression")}`;
   const ref = ($, name) => (inHeader ? header($, name) : $[name]);
+  const primary = ($) =>
+    inHeader ? header($, "primary_expr") : nameOrPrimary($);
   return {
     [rule("expression")]: ($) =>
-      expression($, ref($, "expression"), ref($, "unary_expr")),
+      choice(
+        ref($, "unary_expr"),
+        ...binary($, ref($, "expression"), ref($, "expression")),
+      ),
     [rule("expression_list")]: ($) => list($, ref($, "expression")),
     [rule("unary_expr")]: ($) =>
-      unaryExpression($, ref($, "unary_expr"), ref($, "primary_expr")),
+      choice(
+        primary($),
+        seq(
+          followed(
+            $,
+            field("operator", operator($, "+", "-", "!", "^", "*", "&", "<-")),
+          ),
+          field("operand", ref($, "unary_expr")),
+        ),
+      ),
     [rule("primary_expr")]: ($) =>
       choice(
         ref($, "operand"),
         $.conversion,
         $.method_expr,
-        suffix($, ref($, "primary_expr")),
+        seq(
+          field("operand", primary($)),
+          choice(
+            $.selector,
+            $.index,
+            alias($._suffix_type_args, $.type_args),
+            $.slice,
+            $.type_assertion,
+            $.arguments,
+          ),
+        ),
       ),
     [rule("operand")]: ($) =>
       choice(
         $.function_lit,
         ref($, "composite_lit"),
         $.basic_lit,
-        $.identifier,
-        seq(followed($, "("), $.expression, ")"),
+        ...(inHeader ? [$.identifier] : []),
+        parenthesized($, $.expression),
       ),
     [rule("composite_lit")]: ($) =>
       seq(ref($, "literal_type"), $.literal_value),
@@ -218,8 +219,12 @@ function declaration($, name, item) {
   return seq(followedKeyword($, name), choice(item, group($, item)));
 }
 
+function parenthesized($, item) {
+  return seq(followed($, "("), item, ")");
+}
+
 function parameters($, items) {
-  return seq(followed($, "("), optional(seq(items, optional(comma($)))), ")");
+  return parenthesized($, optional(seq(items, optional(comma($)))));
 }
 
 function digits($, part, first = part) {
@@ -308,7 +313,7 @@ function constraintGroups(definite) {
           : throughTerm($, $._ambiguous_term),
         alias($[`${prefix}_inner`], $.type_term),
       ),
-    [`${prefix}_inner`]: ($) => seq(followed($, "("), body($), ")"),
+    [`${prefix}_inner`]: ($) => parenthesized($, body($)),
   };
 }
 
@@ -318,7 +323,7 @@ function prefixedTypes(kind) {
     [`_${kind}_prefix_term`]: ($) => alias($[`_${kind}_prefix`], $.type),
     [`_${kind}_prefix`]: ($) =>
       choice(
-        seq(followed($, "("), type($), ")"),
+        parenthesized($, type($)),
         alias($[`_${kind}_pointer_lit`], $.type_lit),
       ),
     [`_${kind}_pointer_lit`]: ($) =>
@@ -327,9 +332,23 @@ function prefixedTypes(kind) {
   };
 }
 
-function typeLiteral($, channel) {
+function typeForm($, literal) {
+  return choice($._named_type, literal, parenthesized($, $.type));
+}
+
+function arrayType($, length) {
+  return seq(
+    followed($, "["),
+    field("length", length),
+    "]",
+    field("element", $.type),
+  );
+}
+
+function typeLiteral($, channel, array = $.array_type) {
   return choice(
-    $._array_or_slice,
+    array,
+    $.slice_type,
     $.struct_type,
     $.interface_type,
     channel,
@@ -353,9 +372,10 @@ export default grammar({
     [$._single_name, $.type_name],
     [$._ambiguous_prefix, $._ambiguous_term],
     [$._definite_prefix, $._definite_term],
+    [$.type_argument, $.arguments],
   ],
   conflicts: ($) => [
-    [$._single_name, $.operand],
+    [$._single_name, $._name_operand],
     [$.header_expression_list, $._range_left],
     [$._range_names, $.identifier_list],
     [$.header_operand, $._range_names, $.identifier_list],
@@ -372,10 +392,10 @@ export default grammar({
     [$._expression_type_list],
     [$._suffix_type_list],
     [$.identifier_list, $.type_name],
-    [$.operand, $.qualified_ident],
-    [$.identifier_list, $.operand],
+    [$._name_operand, $.qualified_ident],
+    [$.identifier_list, $._name_operand],
     [$.expression_list],
-    [$.type_name, $.operand],
+    [$.type_name, $._name_operand],
   ],
   extras: ($) => [$._space, $.line_comment, $.block_comment],
   externals: ($) => [
@@ -525,6 +545,8 @@ export default grammar({
       ),
     ...expressions(false),
     ...expressions(true),
+    _name_primary: ($) => alias($._name_operand, $.operand),
+    _name_operand: ($) => $.identifier,
     _equals: () => alias("=", "="),
     assign_op: () =>
       choice(
@@ -626,9 +648,7 @@ export default grammar({
         optional(seq(field("name", $.identifier), followed($, ":="))),
         header($, "primary_expr"),
         followed($, "."),
-        followed($, "("),
-        followedKeyword($, "type"),
-        ")",
+        parenthesized($, followedKeyword($, "type")),
       ),
     expr_case: ($) => caseHead($, $.expression_list),
     type_case: ($) => caseHead($, alias($._case_types, $.type_list)),
@@ -651,7 +671,7 @@ export default grammar({
       ),
     _receive_primary: ($) => alias($._receive_operand, $.operand),
     _receive_operand: ($) =>
-      seq(followed($, "("), alias($._receive_expression, $.expression), ")"),
+      parenthesized($, alias($._receive_expression, $.expression)),
     ...caseClauses("expr_case"),
     ...caseClauses("type_case"),
     ...caseClauses("comm"),
@@ -661,7 +681,7 @@ export default grammar({
     go_stmt: ($) => seq(followedKeyword($, "go"), $._call),
     defer_stmt: ($) => seq(followedKeyword($, "defer"), $._call),
     _call: ($) => alias($.call_expr, $.primary_expr),
-    call_expr: ($) => seq(field("operand", $.primary_expr), $.arguments),
+    call_expr: ($) => seq(field("operand", nameOrPrimary($)), $.arguments),
     return_stmt: ($) => seq(keyword($, "return"), optional($.expression_list)),
     declaration: ($) => choice($.const_decl, $.var_decl, $.type_decl),
     const_decl: ($) =>
@@ -669,8 +689,8 @@ export default grammar({
         followedKeyword($, "const"),
         choice(
           $.const_spec,
-          seq(
-            followed($, "("),
+          parenthesized(
+            $,
             optional(
               seq(
                 $.const_spec,
@@ -686,7 +706,6 @@ export default grammar({
                 optional($._semicolon),
               ),
             ),
-            ")",
           ),
         ),
       ),
@@ -713,8 +732,13 @@ export default grammar({
     type_def: ($) =>
       seq(
         field("name", $.identifier),
-        optional(alias($._decl_parameters, $.type_parameters)),
-        field("type", $.type),
+        choice(
+          seq(
+            alias($._decl_parameters, $.type_parameters),
+            field("type", $.type),
+          ),
+          field("type", alias($._declared_type, $.type)),
+        ),
       ),
     alias_decl: ($) =>
       seq(
@@ -819,6 +843,39 @@ export default grammar({
       choice($._non_pointer_lit, alias($.channel_chain, $.channel_type)),
     _ambiguous_type: ($) =>
       choice($._ambiguous_prefix, $._expression_named_type),
+    _declared_type: ($) => typeForm($, alias($._declared_lit, $.type_lit)),
+    _declared_lit: ($) =>
+      choice(
+        typeLiteral($, $.channel_type, alias($.declared_array, $.array_type)),
+        $.pointer_type,
+      ),
+    declared_array: ($) =>
+      arrayType($, alias($.length_expression, $.expression)),
+    length_expression: ($) => {
+      const length = alias($.length_expression, $.expression);
+      const constraint = alias($.constraint_expression, $.expression);
+      const others = operators.flat().filter((symbol) => symbol !== "|");
+      return choice(
+        $.unary_expr,
+        ...binary($, length, $.expression),
+        ...binary($, constraint, $.expression, others),
+      );
+    },
+    constraint_expression: ($) => {
+      const constraint = alias($.constraint_expression, $.expression);
+      return choice(
+        alias($._constraint_unary, $.unary_expr),
+        ...binary($, constraint, $.expression, ["|"]),
+      );
+    },
+    _constraint_unary: ($) => alias($.constraint_call, $.primary_expr),
+    constraint_call: ($) =>
+      seq(
+        field("operand", alias($._name_primary, $.primary_expr)),
+        alias($.type_argument, $.arguments),
+      ),
+    type_argument: ($) =>
+      enclosed($, "(", field("type", alias($._definite_type, $.type)), ")"),
     type_parameters: ($) => enclosed($, "[", list($, $.type_param_decl), "]"),
     type_param_decl: ($) => typeParameter($.identifier_list, $.type_constraint),
     type_constraint: ($) => $.type_elem,
@@ -842,13 +899,12 @@ export default grammar({
     _operand_type: ($) =>
       choice(
         alias($._operand_lit, $.type_lit),
-        seq(followed($, "("), alias($._definite_type, $.type), ")"),
+        parenthesized($, alias($._definite_type, $.type)),
       ),
     _operand_lit: ($) =>
       typeLiteral($, alias($.operand_channel, $.channel_type)),
     operand_channel: ($) => seq($._channel_head, field("element", $.type)),
-    type: ($) =>
-      choice($._named_type, $.type_lit, seq(followed($, "("), $.type, ")")),
+    type: ($) => typeForm($, $.type_lit),
     type_name: ($) => choice($.identifier, $.qualified_ident),
     qualified_ident: ($) =>
       seq(
@@ -859,13 +915,7 @@ export default grammar({
     type_lit: ($) => choice($._non_pointer_lit, $.pointer_type),
     _non_pointer_lit: ($) => typeLiteral($, $.channel_type),
     _array_or_slice: ($) => choice($.array_type, $.slice_type),
-    array_type: ($) =>
-      seq(
-        followed($, "["),
-        field("length", $.expression),
-        "]",
-        field("element", $.type),
-      ),
+    array_type: ($) => arrayType($, $.expression),
     slice_type: ($) => seq(followed($, "["), "]", field("element", $.type)),
     pointer_type: ($) => seq(followed($, "*"), field("base", $.type)),
     struct_type: ($) =>
@@ -909,8 +959,8 @@ export default grammar({
       ),
     wrapped_channel: ($) => seq(followed($, "<-"), $._wrapped_channel_body),
     _wrapped_channel_body: ($) =>
-      seq(
-        followed($, "("),
+      parenthesized(
+        $,
         choice(
           $._wrapped_channel_body,
           seq(
@@ -918,7 +968,6 @@ export default grammar({
             field("element", choice($.type, alias($._chain_type, $.type))),
           ),
         ),
-        ")",
       ),
     _channel_head: ($) =>
       prec.right(
@@ -1022,10 +1071,10 @@ export default grammar({
         "]",
       ),
     type_assertion: ($) =>
-      seq(followed($, "."), followed($, "("), field("type", $.type), ")"),
+      seq(followed($, "."), parenthesized($, field("type", $.type))),
     arguments: ($) =>
-      seq(
-        followed($, "("),
+      parenthesized(
+        $,
         optional(
           seq(
             choice(
@@ -1039,7 +1088,6 @@ export default grammar({
             optional(comma($)),
           ),
         ),
-        ")",
       ),
     conversion: ($) =>
       seq(
