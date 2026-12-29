@@ -351,7 +351,6 @@ bool tree_sitter_go_external_scanner_scan(
     case ' ':
     case '\t':
     case '\r':
-      // Recovery would admit spaces inside literals.
       return !recovering && valid[SPACE] && space(lexer);
     case '0':
       return !recovering && valid[OCTAL_HEAD] && octal_head(lexer);

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import go from "@konomanoasa/tree-sitter-go";
 import Parser from "tree-sitter";
+import language from "../../bindings/node/index.js";
 
 export function createParser() {
   const parser = new Parser();
-  parser.setLanguage(go);
+  parser.setLanguage(language);
   return parser;
 }
 
@@ -13,16 +13,12 @@ function point(source, index) {
   return { row: lines.length - 1, column: lines.at(-1).length };
 }
 
-export function applyEdit(
-  parser,
-  { source, tree },
-  { startIndex, deleteCount = 0, insert = "" },
-) {
+function editTree(tree, source, startIndex, deleteCount, insert) {
   const oldEndIndex = startIndex + deleteCount;
-  const newEndIndex = startIndex + insert.length;
   assert.ok(
     startIndex >= 0 && deleteCount >= 0 && oldEndIndex <= source.length,
   );
+  const newEndIndex = startIndex + insert.length;
   const next = source.slice(0, startIndex) + insert + source.slice(oldEndIndex);
   tree.edit({
     startIndex,
@@ -32,5 +28,14 @@ export function applyEdit(
     oldEndPosition: point(source, oldEndIndex),
     newEndPosition: point(next, newEndIndex),
   });
+  return next;
+}
+
+export function applyEdit(
+  parser,
+  { source, tree },
+  { startIndex, deleteCount = 0, insert = "" },
+) {
+  const next = editTree(tree, source, startIndex, deleteCount, insert);
   return { source: next, tree: parser.parse(next, tree) };
 }

@@ -1,6 +1,7 @@
-#include "../src/scanner.c"
 #include <assert.h>
 #include <stddef.h>
+
+#include "../src/tree_sitter/parser.h"
 
 typedef struct {
   TSLexer lexer;
@@ -35,6 +36,14 @@ static Input make_input(const wchar_t *source) {
   };
   return input;
 }
+
+#ifdef TREE_SITTER_REUSE_ALLOCATOR
+#include <stdlib.h>
+void *(*ts_current_calloc)(size_t, size_t) = calloc;
+void (*ts_current_free)(void *) = free;
+#endif
+
+#include "../src/scanner.c"
 
 static bool scan_once(Input *input, const bool *valid) {
   void *scanner = tree_sitter_go_external_scanner_create();

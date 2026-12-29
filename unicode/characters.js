@@ -1,8 +1,7 @@
 import data from "./properties.json" with { type: "json" };
 
-const { Letter, Nd } = data.properties;
-export const identifierStart = [...Letter, [0x5f, 0x5f]].sort(
+export const identifierStart = [...data.properties.Letter, [0x5f, 0x5f]].sort(
   ([a], [b]) => a - b,
 );
-export const decimalDigits = Nd;
+export const decimalDigits = data.properties.Decimal_Number;
 export const unicodeVersion = data.version;
