@@ -230,10 +230,102 @@
 
 (primary_expr
   operand: (primary_expr
-    (method_expr
-      name: (identifier) @function.method.call))
+    [
+      (method_expr
+        name: (identifier) @function.method.call)
+      (selector
+        name: (identifier) @function.method.call)
+    ])
   (arguments)
   (#not-eq? @function.method.call ""))
+
+(primary_expr
+  operand: (primary_expr
+    operand: (primary_expr
+      (operand
+        (identifier)))
+    (selector
+      name: (identifier) @variable.member))
+  (arguments)
+  (#not-eq? @variable.member ""))
+
+(primary_expr
+  operand: (primary_expr
+    (selector
+      name: (identifier) @function.method.call))
+  (arguments
+    "("
+    .
+    [
+      (line_comment)
+      (block_comment)
+    ]*
+    .
+    ")")
+  (#not-eq? @function.method.call ""))
+
+(primary_expr
+  operand: (primary_expr
+    (selector
+      name: (identifier) @function.method.call))
+  (arguments
+    [
+      type: (_)
+      "..."
+      (expression_list
+        ",")
+    ])
+  (#not-eq? @function.method.call ""))
+
+(primary_expr
+  operand: (primary_expr
+    (operand
+      (identifier) @function.call))
+  (arguments
+    "("
+    .
+    [
+      (line_comment)
+      (block_comment)
+    ]*
+    .
+    ")")
+  (#not-eq? @function.call ""))
+
+(primary_expr
+  operand: (primary_expr
+    (operand
+      (identifier) @function.call))
+  (arguments
+    [
+      type: (_)
+      "..."
+      (expression_list
+        ",")
+    ])
+  (#not-eq? @function.call ""))
+
+(_
+  [
+    "go"
+    "defer"
+  ]
+  (primary_expr
+    operand: (primary_expr
+      (selector
+        name: (identifier) @function.method.call)))
+  (#not-eq? @function.method.call ""))
+
+(_
+  [
+    "go"
+    "defer"
+  ]
+  (primary_expr
+    operand: (primary_expr
+      (operand
+        (identifier) @function.call)))
+  (#not-eq? @function.call ""))
 
 (labeled_stmt
   label: (identifier) @label

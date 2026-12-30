@@ -30,6 +30,7 @@ test("Only written separators and individual comment leaves are captured", () =>
     ["*/", "comment"],
   ]);
 });
+
 test("The final capture depends on the written role of each name and delimiter", () => {
   const source = `package p
 import lib "x"
@@ -79,9 +80,10 @@ func F[T any](v T) { defer f("\\x41") }`;
     label: ["Loop", "Loop"],
     "keyword.repeat": ["for"],
     "keyword.conditional": ["if"],
-    variable: ["s", "F", "a", "f"],
+    variable: ["s", "a"],
     character: ["x"],
     "keyword.coroutine": ["go"],
+    "function.call": ["F", "f"],
     "keyword.return": ["return"],
     function: ["F"],
     "string.escape": ["\\x", "41"],
@@ -140,6 +142,36 @@ test("Alias definitions and direct method calls keep their syntactic roles", () 
   );
 });
 
+test("A name is captured as a call only when the syntax excludes a conversion", () => {
+  const source = `package p
+func f() {
+  F(); F(/* a */ /* b */); F(a, b); F(a...); F([]int); F(a); F(a,)
+  p.F(); p.F(a, b); p.F(a); p.q.F(a); (p).F(a)
+  go F(a); defer p.F(a)
+}`;
+  const root = createParser().parse(source).rootNode;
+  assert.equal(root.hasError, false);
+  assert.deepEqual(
+    finalCaptures(root).flatMap(([text, name]) => (text === "F" ? [name] : [])),
+    [
+      "function.call",
+      "function.call",
+      "function.call",
+      "function.call",
+      "function.call",
+      "variable",
+      "variable",
+      "function.method.call",
+      "function.method.call",
+      "variable.member",
+      "function.method.call",
+      "function.method.call",
+      "function.call",
+      "function.method.call",
+    ],
+  );
+});
+
 test("A dot inside a channel type qualifies a type name, while a dot after it selects a method", () => {
   const root = createParser().parse(
     "package q; var a,b = make(chan p.T), (chan p).T",
@@ -163,21 +195,25 @@ test("Type declarations do not determine the captures or structure of ambiguous 
     const root = parser.parse(
       `package p; ${decl}; var a,b = T(x),f[T]`,
     ).rootNode;
-    assert.equal(root.hasError, false);
+    assert.equal(root.hasError, false, decl);
     const expr = root.descendantsOfType("expression_list")[0];
-    assert.ok(expr);
+    assert.ok(expr, decl);
     expressions.push(expr.toString());
-    assert.deepEqual(finalCaptures(expr), [
-      ["T", "variable"],
-      ["(", "punctuation.bracket"],
-      ["x", "variable"],
-      [")", "punctuation.bracket"],
-      [",", "punctuation.delimiter"],
-      ["f", "variable"],
-      ["[", "punctuation.bracket"],
-      ["T", "variable"],
-      ["]", "punctuation.bracket"],
-    ]);
+    assert.deepEqual(
+      finalCaptures(expr),
+      [
+        ["T", "variable"],
+        ["(", "punctuation.bracket"],
+        ["x", "variable"],
+        [")", "punctuation.bracket"],
+        [",", "punctuation.delimiter"],
+        ["f", "variable"],
+        ["[", "punctuation.bracket"],
+        ["T", "variable"],
+        ["]", "punctuation.bracket"],
+      ],
+      decl,
+    );
   }
   assert.equal(expressions[0], expressions[1]);
 });
@@ -216,7 +252,7 @@ test("A newline changes statement ownership without changing comment or call cap
     ["/*", "comment"],
     ["\n", "comment"],
     ["*/", "comment"],
-    ["f", "variable"],
+    ["f", "function.call"],
     ["(", "punctuation.bracket"],
     [")", "punctuation.bracket"],
     ["}", "punctuation.bracket"],
@@ -225,7 +261,7 @@ test("A newline changes statement ownership without changing comment or call cap
   assert.deepEqual(finalCaptures(restored.tree.rootNode), before);
 });
 
-test("the CLI accepts every highlight capture in the Go query", () => {
+test("The CLI accepts every highlight capture in the Go query", () => {
   using runner = createTreeSitter();
   const config = JSON.parse(
     readFileSync(join(root, ".tsqueryrc.json"), "utf8"),
