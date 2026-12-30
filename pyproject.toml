@@ -1,6 +1,6 @@
 [project]
 name = "konomanoasa-tree-sitter-go"
-version = "0.5.1"
+version = "0.5.2"
 description = "Tree-sitter grammar for Go."
 readme = "README.md"
 license = "MIT"
