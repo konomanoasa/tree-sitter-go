@@ -6117,7 +6117,7 @@
     },
     "_definite_element": {
       "type": "PREC_DYNAMIC",
-      "value": 2,
+      "value": 1,
       "content": {
         "type": "CHOICE",
         "members": [
@@ -6678,8 +6678,37 @@
       "type": "CHOICE",
       "members": [
         {
-          "type": "SYMBOL",
-          "name": "_non_pointer_lit"
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "array_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "slice_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "struct_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "interface_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "channel_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "map_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "function_type"
+            }
+          ]
         },
         {
           "type": "ALIAS",
@@ -8430,8 +8459,37 @@
       "type": "CHOICE",
       "members": [
         {
-          "type": "SYMBOL",
-          "name": "_non_pointer_lit"
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "array_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "slice_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "struct_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "interface_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "channel_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "map_type"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "function_type"
+            }
+          ]
         },
         {
           "type": "SYMBOL",
@@ -9428,21 +9486,35 @@
       "type": "CHOICE",
       "members": [
         {
-          "type": "PREC_DYNAMIC",
-          "value": 1,
+          "type": "ALIAS",
           "content": {
-            "type": "ALIAS",
-            "content": {
-              "type": "SYMBOL",
-              "name": "_results"
-            },
-            "named": true,
-            "value": "parameters"
-          }
+            "type": "SYMBOL",
+            "name": "_results"
+          },
+          "named": true,
+          "value": "parameters"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_result_type"
+          },
+          "named": true,
+          "value": "type"
+        }
+      ]
+    },
+    "_result_type": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_named_type"
         },
         {
           "type": "SYMBOL",
-          "name": "type"
+          "name": "type_lit"
         }
       ]
     },
@@ -9930,7 +10002,11 @@
         },
         {
           "type": "SYMBOL",
-          "name": "_array_or_slice"
+          "name": "array_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "slice_type"
         },
         {
           "type": "SYMBOL",
@@ -11920,8 +11996,8 @@
   },
   "extras": [
     {
-      "type": "SYMBOL",
-      "name": "_space"
+      "type": "PATTERN",
+      "value": "[ \\t\\r]"
     },
     {
       "type": "SYMBOL",
@@ -11952,10 +12028,6 @@
     ],
     [
       "_fixed_parameters"
-    ],
-    [
-      "type",
-      "unnamed_parameter"
     ],
     [
       "parameter_list",
@@ -12105,7 +12177,15 @@
     },
     {
       "type": "SYMBOL",
+      "name": "_octal_head"
+    },
+    {
+      "type": "SYMBOL",
       "name": "digit_separator"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_point"
     },
     {
       "type": "SYMBOL",
@@ -12114,10 +12194,6 @@
     {
       "type": "SYMBOL",
       "name": "_hex_exponent"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_point"
     },
     {
       "type": "SYMBOL",
@@ -12189,7 +12265,7 @@
     },
     {
       "type": "SYMBOL",
-      "name": "_space"
+      "name": "_empty_line"
     },
     {
       "type": "SYMBOL",
@@ -12198,14 +12274,6 @@
     {
       "type": "SYMBOL",
       "name": "_line_text"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_octal_head"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_empty_line"
     },
     {
       "type": "SYMBOL",
@@ -12225,94 +12293,6 @@
     },
     {
       "type": "SYMBOL",
-      "name": "_kw_go"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_defer"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_return"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_break"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_default"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_select"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_case"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_else"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_goto"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_switch"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_fallthrough"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_if"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_range"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_continue"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_for"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_package"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_const"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_type"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_import"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_var"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_chan"
-    },
-    {
-      "type": "SYMBOL",
-      "name": "_kw_func"
-    },
-    {
-      "type": "SYMBOL",
       "name": "_func_name"
     },
     {
@@ -12321,11 +12301,63 @@
     },
     {
       "type": "SYMBOL",
-      "name": "_kw_map"
+      "name": "_kw_break"
     },
     {
       "type": "SYMBOL",
-      "name": "_kw_struct"
+      "name": "_kw_case"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_chan"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_const"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_continue"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_default"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_defer"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_else"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_fallthrough"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_for"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_func"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_go"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_goto"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_if"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_import"
     },
     {
       "type": "SYMBOL",
@@ -12333,10 +12365,49 @@
     },
     {
       "type": "SYMBOL",
+      "name": "_kw_map"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_package"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_range"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_return"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_select"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_struct"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_switch"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_type"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_kw_var"
+    },
+    {
+      "type": "SYMBOL",
       "name": "_recovery"
     }
   ],
-  "inline": [],
+  "inline": [
+    "_named_type",
+    "_expression_named_type"
+  ],
   "supertypes": [],
   "reserved": {}
 }

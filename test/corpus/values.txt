@@ -1,30 +1,4 @@
 ==================
-A multiline comment separates the package and a grouped import
-==================
-package p/*
-*/import (x "q")
----
-
-(source_file
-  (package_clause
-    name: (identifier))
-  (block_comment
-    (comment_text))
-  (import_decl
-    (import_spec
-      name: (identifier)
-      path: (string_lit
-        (interpreted_string_lit
-          (string_content))))))
-
-==================
-An inline comment cannot separate declarations
-:error
-==================
-package p/**/import "q"
----
-
-==================
 Floating-point literals own their mantissa leaves directly
 ==================
 package p
@@ -98,4 +72,13 @@ A contiguous arrow is not a comparison followed by negation
 ==================
 package p
 var x = 1<-2
+---
+
+==================
+A call requires a comma before a newline after its last argument
+:error
+==================
+package p
+var x = f(a
+)
 ---

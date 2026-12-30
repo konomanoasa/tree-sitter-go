@@ -98,7 +98,7 @@ test("Editing a bracket list revises its owner and restores the original reading
       ],
       (root) => root.descendantsOfType([before, after])[0].type,
     );
-    assert.deepEqual(kinds, [before, after, null, after, before]);
+    assert.deepEqual(kinds, [before, after, null, after, before], source);
   }
 });
 
@@ -210,8 +210,8 @@ test("Independent edits reach the same file in either order", () => {
     let text = source;
     for (const { remove, insert } of steps) {
       const startIndex = text.indexOf(remove);
-      assert.ok(startIndex >= 0);
-      assert.equal(startIndex, text.lastIndexOf(remove));
+      assert.ok(startIndex >= 0, remove);
+      assert.equal(startIndex, text.lastIndexOf(remove), remove);
       forward.push({ startIndex, insert, deleteCount: remove.length });
       reverse.unshift({
         startIndex,
@@ -269,7 +269,7 @@ test("Repairing a split surrogate pair restores the entire identifier, comment o
     ["package p;var s=`x🌈`", "string_content", "x🌈"],
   ]) {
     const startIndex = source.search(/[\udc00-\udfff]/);
-    assert.ok(startIndex > 0);
+    assert.ok(startIndex > 0, source);
     const values = editHistory(
       source,
       [

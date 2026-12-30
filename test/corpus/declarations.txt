@@ -73,12 +73,3 @@ const (A=iota; B)
         (const_spec
           names: (identifier_list
             (identifier)))))))
-
-==================
-A call requires a comma before a newline after its last argument
-:error
-==================
-package p
-var x = f(a
-)
----

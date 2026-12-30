@@ -64,19 +64,36 @@ test("UTF-8 bytes and UTF-16 code units identify the same nodes and fields", () 
     return [start, end, (line.indexOf(label) - indent) / 2, label];
   });
   assert.deepEqual(utf8, byteRanges(root));
-  for (const bytes of [
-    [0xff],
-    [0xc0, 0x80],
-    [0xed, 0xa0, 0x80],
-    [0xf0, 0x9f],
+});
+
+test("Undecodable UTF-8 bytes are errors while an encoded U+FFFD is text in comments and literals", () => {
+  using runner = createTreeSitter();
+  const library = buildParser(runner);
+  for (const { before, after, replacement } of [
+    { before: "", after: "", replacement: 1 },
+    { before: "//", after: "", replacement: 0 },
+    { before: "/*", after: "*/", replacement: 0 },
+    { before: ';var x="', after: '"', replacement: 0 },
+    { before: ";var x=`", after: "`", replacement: 0 },
+    { before: ";var x='", after: "'", replacement: 0 },
   ]) {
-    const invalid = Buffer.concat([
-      Buffer.from("package p //"),
-      Buffer.from(bytes),
-    ]);
-    const parsed = parseUtf8(runner, library, invalid);
-    assert.equal(parsed.status, 1);
-    assert.match(parsed.stdout, /ERROR/);
+    for (const { bytes, status } of [
+      { bytes: [0xff], status: 1 },
+      { bytes: [0xc0, 0x80], status: 1 },
+      { bytes: [0xed, 0xa0, 0x80], status: 1 },
+      { bytes: [0xf0, 0x9f], status: 1 },
+      { bytes: [0xef, 0xbf, 0xbd], status: replacement },
+    ]) {
+      const source = Buffer.concat([
+        Buffer.from(`package p${before}`),
+        Buffer.from(bytes),
+        Buffer.from(after),
+      ]);
+      const result = parseUtf8(runner, library, source);
+      const label = source.toString("latin1");
+      assert.equal(result.status, status, result.stderr || label);
+      assert.equal(result.stdout.includes("ERROR"), status === 1, label);
+    }
   }
 });
 
@@ -132,7 +149,7 @@ test("BOM is allowed only at the start and invalid code units cannot hide in com
   for (const input of [
     "\ufeffpackage p",
     'package p;var s="\\x00\\uFEFF"',
-    "package p //🌈",
+    'package p;var s="\ufffd" //🌈\ufffd',
   ]) {
     assert.equal(parser.parse(input).rootNode.hasError, false, input);
   }

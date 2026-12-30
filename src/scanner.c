@@ -60,10 +60,13 @@ static bool starts_identifier(int32_t c) {
   );
 }
 
+static bool blank(int32_t c) {
+  return c == ' ' || c == '\t' || c == '\r';
+}
+
 static bool followed_by_name(TSLexer *lexer, int32_t c) {
   for (;;) {
-    while (c == ' ' || c == '\t' || c == '\n' || c == '\r')
-      c = take_source_char(lexer);
+    while (blank(c) || c == '\n') c = take_source_char(lexer);
     if (c != '/') return starts_identifier(c);
     c = take_source_char(lexer);
     if (c == '/') {
@@ -122,6 +125,17 @@ static bool scan_word(TSLexer *lexer, const bool *valid, bool *expect_name) {
   return true;
 }
 
+static bool emit(TSLexer *lexer, enum Token token) {
+  lexer->result_symbol = token;
+  lexer->mark_end(lexer);
+  return true;
+}
+
+static bool single(TSLexer *lexer, enum Token token) {
+  advance(lexer);
+  return emit(lexer, token);
+}
+
 static unsigned digit(int32_t c) {
   if (c >= '0' && c <= '9') return (unsigned)(c - '0');
   if (c >= 'a' && c <= 'f') return (unsigned)(c - 'a' + 10);
@@ -139,12 +153,6 @@ static bool octal_head(TSLexer *lexer) {
   const int32_t next = lexer->lookahead;
   if (next == '.' || next == 'e' || next == 'E' || next == 'i') return false;
   lexer->result_symbol = OCTAL_HEAD;
-  return true;
-}
-
-static bool emit(TSLexer *lexer, enum Token token) {
-  lexer->result_symbol = token;
-  lexer->mark_end(lexer);
   return true;
 }
 
@@ -167,13 +175,15 @@ static bool text(TSLexer *lexer, enum Token token, int32_t delimiter) {
   return any;
 }
 
-static bool single(TSLexer *lexer, enum Token token) {
-  advance(lexer);
+static bool take_digits(TSLexer *lexer, enum Token token, unsigned base) {
+  do advance(lexer);
+  while (digit(lexer->lookahead) < base);
+  if (base < 10 && lexer->lookahead == '.') return false;
   return emit(lexer, token);
 }
 
 static bool number_part(TSLexer *lexer, const bool *valid) {
-  int32_t c = lexer->lookahead;
+  const int32_t c = lexer->lookahead;
   if (c == '_' && valid[DIGIT_SEPARATOR]) return single(lexer, DIGIT_SEPARATOR);
   if (c == '.' && valid[POINT]) return single(lexer, POINT);
   if (c == 'i' && valid[IMAGINARY_SUFFIX])
@@ -182,32 +192,27 @@ static bool number_part(TSLexer *lexer, const bool *valid) {
     return single(lexer, DECIMAL_EXPONENT);
   if ((c == 'p' || c == 'P') && valid[HEX_EXPONENT])
     return single(lexer, HEX_EXPONENT);
-  enum Token token = valid[HEX_DIGITS] ? HEX_DIGITS
-    : valid[OCTAL_DIGITS]              ? OCTAL_DIGITS
-    : valid[BINARY_DIGITS]             ? BINARY_DIGITS
-                                       : DECIMAL_DIGITS;
-  unsigned base = token == HEX_DIGITS ? 16
-    : token == OCTAL_DIGITS           ? 8
-    : token == BINARY_DIGITS          ? 2
-                                      : 10;
-  if (valid[token] && digit(c) < base) {
-    do advance(lexer);
-    while (digit(lexer->lookahead) < base);
-    if (base < 10 && lexer->lookahead == '.') return false;
-    return emit(lexer, token);
-  }
+  const unsigned value = digit(c);
+  if (value < 2 && valid[BINARY_DIGITS])
+    return take_digits(lexer, BINARY_DIGITS, 2);
+  if (value < 8 && valid[OCTAL_DIGITS])
+    return take_digits(lexer, OCTAL_DIGITS, 8);
+  if (value < 10 && valid[DECIMAL_DIGITS])
+    return take_digits(lexer, DECIMAL_DIGITS, 10);
+  if (value < 16 && valid[HEX_DIGITS])
+    return take_digits(lexer, HEX_DIGITS, 16);
   return valid[NUMBER_END] && emit(lexer, NUMBER_END);
 }
 
-static bool escape_digits(TSLexer *lexer, enum Token token) {
-  unsigned length = token == OCTAL_ESCAPE ? 3
-    : token == BYTE_ESCAPE                ? 2
-    : token == SHORT_ESCAPE               ? 4
-                                          : 8;
-  unsigned base = token == OCTAL_ESCAPE ? 8 : 16;
+static bool escape_digits(
+  TSLexer *lexer,
+  enum Token token,
+  unsigned base,
+  unsigned length
+) {
   unsigned value = 0;
   for (unsigned i = 0; i < length; i++) {
-    unsigned d = digit(lexer->lookahead);
+    const unsigned d = digit(lexer->lookahead);
     if (d >= base) return false;
     value = value * base + d;
     advance(lexer);
@@ -223,47 +228,40 @@ static bool escape_digits(TSLexer *lexer, enum Token token) {
 
 static bool escape(TSLexer *lexer, int32_t quote) {
   advance(lexer);
-  int32_t c = lexer->lookahead;
-  if (
-    c == quote ||
-    c == '\\' ||
-    c == 'a' ||
-    c == 'b' ||
-    c == 'f' ||
-    c == 'n' ||
-    c == 'r' ||
-    c == 't' ||
-    c == 'v'
-  )
-    return single(lexer, ESCAPE);
-  if (c == 'x') return single(lexer, BYTE_PREFIX);
-  if (c == 'u') return single(lexer, SHORT_PREFIX);
-  if (c == 'U') return single(lexer, LONG_PREFIX);
-  return digit(c) < 8 && emit(lexer, OCTAL_PREFIX);
-}
-
-static bool quoted(TSLexer *lexer, const bool *valid) {
-  bool raw = valid[RAW_CLOSE];
-  bool rune = valid[RUNE_CONTENT] || valid[RUNE_CLOSE];
-  int32_t quote = raw ? '`' : rune ? '\'' : '"';
-  if (lexer->lookahead == quote) {
-    enum Token end = raw ? RAW_CLOSE : rune ? RUNE_CLOSE : STRING_CLOSE;
-    return valid[end] && single(lexer, end);
+  const int32_t c = lexer->lookahead;
+  switch (c) {
+    case 'x':
+      return single(lexer, BYTE_PREFIX);
+    case 'u':
+      return single(lexer, SHORT_PREFIX);
+    case 'U':
+      return single(lexer, LONG_PREFIX);
+    case 'a':
+    case 'b':
+    case 'f':
+    case 'n':
+    case 'r':
+    case 't':
+    case 'v':
+    case '\\':
+      return single(lexer, ESCAPE);
+    default:
+      if (c == quote) return single(lexer, ESCAPE);
+      return digit(c) < 8 && emit(lexer, OCTAL_PREFIX);
   }
-  enum Token token = raw ? RAW_CONTENT : rune ? RUNE_CONTENT : STRING_CONTENT;
-  if (!valid[token]) return false;
-  if (!raw && lexer->lookahead == '\\') return escape(lexer, quote);
-  return text(lexer, token, quote);
 }
 
-static bool space(TSLexer *lexer) {
-  while (
-    lexer->lookahead == ' ' ||
-    lexer->lookahead == '\t' ||
-    lexer->lookahead == '\r'
-  )
-    advance(lexer);
-  return emit(lexer, SPACE);
+static bool quoted(
+  TSLexer *lexer,
+  const bool *valid,
+  int32_t quote,
+  enum Token content,
+  enum Token close
+) {
+  if (lexer->lookahead == quote) return valid[close] && single(lexer, close);
+  if (!valid[content]) return false;
+  if (quote != '`' && lexer->lookahead == '\\') return escape(lexer, quote);
+  return text(lexer, content, quote);
 }
 
 static bool short_operator(TSLexer *lexer, enum Token token) {
@@ -335,23 +333,19 @@ bool tree_sitter_go_external_scanner_scan(
       valid[HEX_EXPONENT]
     )
       return number_part(lexer, valid);
-    if (
-      valid[RAW_CLOSE] ||
-      valid[RUNE_CLOSE] ||
-      valid[RUNE_CONTENT] ||
-      valid[STRING_CLOSE]
-    )
-      return quoted(lexer, valid);
-    if (valid[BYTE_ESCAPE]) return escape_digits(lexer, BYTE_ESCAPE);
-    if (valid[SHORT_ESCAPE]) return escape_digits(lexer, SHORT_ESCAPE);
-    if (valid[LONG_ESCAPE]) return escape_digits(lexer, LONG_ESCAPE);
-    if (valid[OCTAL_ESCAPE]) return escape_digits(lexer, OCTAL_ESCAPE);
+    if (valid[RUNE_CONTENT] || valid[RUNE_CLOSE])
+      return quoted(lexer, valid, '\'', RUNE_CONTENT, RUNE_CLOSE);
+    if (valid[STRING_CLOSE])
+      return quoted(lexer, valid, '"', STRING_CONTENT, STRING_CLOSE);
+    if (valid[RAW_CLOSE])
+      return quoted(lexer, valid, '`', RAW_CONTENT, RAW_CLOSE);
+    if (valid[BYTE_ESCAPE]) return escape_digits(lexer, BYTE_ESCAPE, 16, 2);
+    if (valid[SHORT_ESCAPE]) return escape_digits(lexer, SHORT_ESCAPE, 16, 4);
+    if (valid[LONG_ESCAPE]) return escape_digits(lexer, LONG_ESCAPE, 16, 8);
+    if (valid[OCTAL_ESCAPE]) return escape_digits(lexer, OCTAL_ESCAPE, 8, 3);
   }
+  while (blank(lexer->lookahead)) lexer->advance(lexer, true);
   switch (lexer->lookahead) {
-    case ' ':
-    case '\t':
-    case '\r':
-      return !recovering && valid[SPACE] && space(lexer);
     case '0':
       return !recovering && valid[OCTAL_HEAD] && octal_head(lexer);
     case '+':

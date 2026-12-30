@@ -6,6 +6,7 @@
 typedef struct {
   TSLexer lexer;
   const wchar_t *cursor;
+  const wchar_t *start;
   const wchar_t *end;
 } Input;
 
@@ -13,7 +14,7 @@ static void mock_advance(TSLexer *lexer, bool skip) {
   Input *input = (Input *)lexer;
   assert(*input->cursor);
   input->cursor++;
-  if (skip) input->end = input->cursor;
+  if (skip) input->start = input->end = input->cursor;
   lexer->lookahead = *input->cursor;
 }
 static void mock_mark_end(TSLexer *lexer) {
@@ -32,6 +33,7 @@ static Input make_input(const wchar_t *source) {
         .mark_end = mock_mark_end,
         .eof = mock_eof},
     .cursor = source,
+    .start = source,
     .end = source
   };
   return input;
@@ -61,7 +63,7 @@ check_token(const wchar_t *source, enum Token token, int length) {
   valid[token] = true;
   assert(scan_once(&input, valid));
   assert(input.lexer.result_symbol == token);
-  assert(input.end - source == length);
+  assert(input.end - input.start == length);
   return input.cursor - source;
 }
 
@@ -80,7 +82,7 @@ static bool recover(const wchar_t *source, enum Token token, int length) {
   for (size_t i = 0; i < TOKEN_COUNT; i++) valid[i] = true;
   return scan_once(&input, valid) &&
     input.lexer.result_symbol == token &&
-    input.end - source == length;
+    input.end - input.start == length;
 }
 
 static void check_recovered_function_name(void) {
@@ -120,6 +122,21 @@ static void check_recovered_function_name(void) {
   tree_sitter_go_external_scanner_destroy(scanner);
 }
 
+static void check_failed_allocation(void) {
+  char buffer[] = {1};
+  bool valid[TOKEN_COUNT];
+  for (size_t i = 0; i < TOKEN_COUNT; i++) valid[i] = true;
+  tree_sitter_go_external_scanner_deserialize(NULL, buffer, sizeof(buffer));
+  Input input = make_input(L"func F()");
+  assert(tree_sitter_go_external_scanner_scan(NULL, &input.lexer, valid));
+  assert(input.lexer.result_symbol == KW_FUNC);
+  assert(tree_sitter_go_external_scanner_serialize(NULL, buffer) == 0);
+  input = make_input(L"F()");
+  assert(tree_sitter_go_external_scanner_scan(NULL, &input.lexer, valid));
+  assert(input.lexer.result_symbol == IDENTIFIER);
+  tree_sitter_go_external_scanner_destroy(NULL);
+}
+
 int main(void) {
   assert(!source_char(0));
   assert(source_char(0xd7ff));
@@ -134,7 +151,8 @@ int main(void) {
   check_token(L"&x", AMPERSAND, 1);
   check_token(L"/ *", SLASH, 1);
   check_token(L"//", EMPTY_LINE, 2);
-  check_token(L"  /*x*/", SPACE, 2);
+  assert(check_token(L" \t\r/*x*/", INLINE_OPEN, 2) == 7);
+  assert(check_token(L" \t\rx", IDENTIFIER, 1) == 4);
   check_token(L"/*x*/", INLINE_OPEN, 2);
   check_token(L"075_5", OCTAL_HEAD, 3);
   check_token(L"ffz", HEX_DIGITS, 2);
@@ -162,7 +180,10 @@ int main(void) {
   reject_token(L"func //x\n F()", SIGNATURE_FUNC, 11);
   reject_token(L"func\t/*x*/_()", SIGNATURE_FUNC, 11);
   reject_token(L"return", FUNC_NAME, 6);
+  reject_token(L" 1", DECIMAL_DIGITS, 0);
+  reject_token(L" f", BYTE_ESCAPE, 0);
   check_recovered_function_name();
+  check_failed_allocation();
   reject_token(L"/*x", SLASH, 3);
   reject_token(L"return", IDENTIFIER, 6);
   reject_token(L"return\xd835\xdc9c", KW_RETURN, 8);
@@ -178,7 +199,9 @@ int main(void) {
   assert(recover(L"/*if", RECOVERY, 4));
   assert(recover(L"//\xfeff if\n", RECOVERY, 6));
   assert(recover(L"/*\xd800 if\xfeff/ */x", RECOVERY, 11));
-  assert(!recover(L" x", SPACE, 1));
+  assert(recover(L" \t\rx", IDENTIFIER, 1));
+  assert(recover(L" \t\r/*x*/", RECOVERY, 5));
   assert(!recover(L"1", DECIMAL_DIGITS, 1));
+  assert(!recover(L" 1", DECIMAL_DIGITS, 1));
   return 0;
 }

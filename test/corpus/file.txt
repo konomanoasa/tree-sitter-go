@@ -27,6 +27,32 @@ package p // b
     (comment_text)))
 
 ==================
+A multiline comment separates the package and a grouped import
+==================
+package p/*
+*/import (x "q")
+---
+
+(source_file
+  (package_clause
+    name: (identifier))
+  (block_comment
+    (comment_text))
+  (import_decl
+    (import_spec
+      name: (identifier)
+      path: (string_lit
+        (interpreted_string_lit
+          (string_content))))))
+
+==================
+An inline comment cannot separate declarations
+:error
+==================
+package p/**/import "q"
+---
+
+==================
 A package clause requires a name
 :error
 ==================

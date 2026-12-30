@@ -79,6 +79,7 @@ test("Binary operations preserve precedence and left associativity", () => {
     );
   }
 });
+
 test("Selectors, calls and slices nest in source order", () => {
   const source = "package p; var x = a.b(c)[i:j:k]";
   const root = createParser().parse(source).rootNode;
@@ -433,7 +434,7 @@ test("Binary operators permit continuation through a line break and file endings
         ?.text,
       operator,
     );
-    assert.equal(root.lastNamedChild?.text, "//end");
+    assert.equal(root.lastNamedChild?.text, "//end", source);
   }
 });
 
@@ -500,10 +501,11 @@ test("Only an unambiguous receiver type owns a method expression", () => {
     assert.equal(root.hasError, false, left);
     const [owner] = root.descendantsOfType(["method_expr", "selector"]);
     assert.equal(owner.type, expected, left);
-    assert.equal(owner.childForFieldName("name")?.text, "M");
+    assert.equal(owner.childForFieldName("name")?.text, "M", left);
     assert.equal(
       owner.childForFieldName("type")?.text,
       expected === "method_expr" ? left : undefined,
+      left,
     );
   }
 });
